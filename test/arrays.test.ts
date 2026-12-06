@@ -1,7 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { Lanewise, type Exports, type Expr, type SimdArray } from 'lanewise';
+import {
+    Lanewise,
+    type ElementwiseProgram,
+    type Exports,
+    type Expr,
+    type ReductionProgram,
+    type SimdArray
+} from 'lanewise';
 import { simd } from './instance.ts';
 
 // An instance whose arrays the programs of `simd` reject
@@ -43,6 +50,17 @@ describe('arrays', () => {
             'f32',
             'i32'
         ]);
+    });
+
+    it('types a program of one element type as a program of any', () => {
+        using program = simd.compile((a, b) => a.add(b), { dtype: 'f32' });
+        using reduction = simd.compile(a => a.sum(), { dtype: 'i32' });
+        const types: [
+            Assignable<typeof program, ElementwiseProgram>,
+            Assignable<typeof reduction, ReductionProgram>
+        ] = [true, true];
+
+        expect(types).toStrictEqual([true, true]);
     });
 
     it('converts values to i32 as an Int32Array does', () => {
@@ -245,6 +263,9 @@ describe('errors', () => {
 
 /** `true` if X and Y are each assignable to the other, as one type is */
 type Same<X, Y> = [X] extends [Y] ? ([Y] extends [X] ? true : false) : false;
+
+/** `true` if X is assignable to Y */
+type Assignable<X, Y> = [X] extends [Y] ? true : false;
 
 /** A run of a program on `inputs`, into `out` for an element-wise one, which returns NaN */
 type Run = (inputs: Array<SimdArray<'f64'>>, out: SimdArray<'f64'>) => number;

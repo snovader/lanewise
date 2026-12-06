@@ -24,6 +24,10 @@ const dot = simd.compile((x, y) => x.mul(y).sum());
 dot.run(a, b); // 70
 
 simd.mulAdd(out, a, b, c); // single kernels skip the VM's per-call setup
+
+const pixels = simd.from(new Int32Array([0x11223344, -1])); // an i32 array
+const alpha = simd.compile(p => p.shru(24).mul(3).add(1), { dtype: 'i32' });
+alpha.run(simd.i32(2), pixels); // wraps like (Math.imul(p >>> 24, 3) + 1) | 0
 ```
 
 ## Semantics
@@ -34,12 +38,24 @@ simd.mulAdd(out, a, b, c); // single kernels skip the VM's per-call setup
   uses FMA. `mulAdd(b, c)` is `x * b + c`, rounded twice. For `f32` arrays,
   every intermediate result is rounded as if by `Math.fround`, and so is every
   constant.
-- **Sums are accumulated per vector lane.** They are deterministic for a given
-  length and element type. They may differ from a sequential JS loop in the last
-  bits.
+- **`i32` wraps.** Every operation gives what the JS expression gives on int32
+  values: `add` is `(a + b) | 0`, `sub` `(a - b) | 0`, `mul` `Math.imul(a, b)`,
+  `neg` `-a | 0` and `abs` `Math.abs(a) | 0`, so the minimum negates to itself.
+  `min` and `max` are `Math.min` and `Math.max`, and `mulAdd(b, c)` is
+  `(Math.imul(x, b) + c) | 0`. The bitwise operations are JS's `&`, `|`, `^` and
+  `~`, and the shifts `<<`, `>>` and `(a >>> n) | 0`, with the count masked to
+  0–31 as JS masks it.
+- **Each operation belongs to its types.** `div` and `sqrt` are for `f64` and
+  `f32` only, and the bitwise operations and shifts for `i32` only. Any other
+  use throws a `TypeError`.
+- **Float sums are accumulated per vector lane.** They are deterministic for a
+  given length and element type. They may differ from a sequential JS loop in
+  the last bits. An `i32` sum wraps, as `s = (s + a[i]) | 0` does, and wrapping
+  addition doesn't depend on the order, so it equals the sequential loop's. A
+  sum is returned as a number either way.
 - **Fusion never changes results.** A multiply merges into an add, a subtract or
   a sum only when nothing else uses the product. The fused instruction rounds
-  twice, like the original operations.
+  twice, or for `i32` wraps twice, like the original operations.
 - **The output may alias an input.** Only the final instruction writes `out`.
 
 ## API
@@ -51,18 +67,19 @@ against the working directory. Each instance has its own linear memory, and
 arrays and programs belong to the instance that created them. Passing an array
 to another instance, or to its programs, throws a `TypeError`.
 
-Arrays (`SimdArray<'f64' | 'f32'>`):
+Arrays (`SimdArray<'f64' | 'f32' | 'i32'>`):
 
-- `simd.f64(n)` and `simd.f32(n)` allocate zero-filled arrays.
+- `simd.f64(n)`, `simd.f32(n)` and `simd.i32(n)` allocate zero-filled arrays.
   `simd.from(values, dtype?)` copies values in. Without `dtype`, a
-  `Float32Array` gives an `f32` array, and other values an `f64` array. The
-  result's type says so, and is `SimdArray` for an `ArrayLike` that may be
-  either.
+  `Float32Array` gives an `f32` array, an `Int32Array` an `i32` array, and other
+  values an `f64` array. The result's type says so, and is `SimdArray` for an
+  `ArrayLike` that may be either.
 - A length that isn't a non-negative integer throws a `RangeError`, as does an
   array that linear memory can't hold. A wasm32 memory holds at most 4 GiB.
 - `view()` returns a typed array over the elements. Get a new view after any
   allocation, because growing the memory detaches old views. `toArray()` copies
-  the elements out. `set` and `fill` write elements.
+  the elements out. `set` and `fill` write elements, converted as the typed
+  array converts them: an `i32` array truncates and wraps, as `| 0` does.
 - `free()` or `using` releases an array. A FinalizationRegistry frees arrays
   that are forgotten, but only eventually.
 
@@ -70,21 +87,32 @@ Expressions (`simd.compile(build, { dtype?, inputs?, block? })`):
 
 - `build` runs once, on symbolic inputs. Arity comes from `build.length` unless
   you pass `inputs`.
-- Element-wise operations: `add`, `sub`, `mul`, `div`, `min`, `max`, `neg`,
-  `abs`, `sqrt`, `mulAdd` and `mulSub`. Operands are expressions or numbers.
+- Element-wise operations of every type: `add`, `sub`, `mul`, `min`, `max`,
+  `neg`, `abs`, `mulAdd` and `mulSub`. Of `f64` and `f32`: `div` and `sqrt`. Of
+  `i32`: `and`, `or`, `xor`, `not`, and `shl(n)`, `shr(n)` and `shru(n)`, whose
+  count `n` is a number. Building an operation of another type throws a
+  `TypeError`.
+- Operands are expressions or numbers. A number is rounded to a float type. In
+  an `i32` program, it must be an integer from −2^31 to 2^32 − 1, wrapped as
+  `| 0` wraps it, so that a mask such as `0xff000000` works. Another number
+  throws a `RangeError`.
 - Returning an expression gives an `ElementwiseProgram`, run as
   `run(out, ...inputs)`. Returning `expr.sum()` gives a `ReductionProgram`, run
   as `run(...inputs)`, which returns a number.
 - Equal subexpressions are computed once. `listing` shows the bytecode, for
-  example `['out = muladd in0, in1, in2']`.
+  example `['out = muladd in0, in1, in2']`. A shift lists its count as its
+  second operand, as in `out = shl in0, 3`.
 - Programs hold WASM resources: `free()` them or use `using`.
 - `block` is the number of elements per block, an integer from 0 to 65,536. The
   VM rounds it up to whole wide vectors. The default, 0, picks one that keeps
   the scratch blocks within 32 KiB. Other values throw a `RangeError`. Results,
   sums included, don't depend on it.
 
-Single kernels: `add`, `sub`, `mul`, `div`, `min`, `max`, `neg`, `abs`, `sqrt`,
-`mulAdd`, `mulSub`, `sum` and `dot`.
+Single kernels: `add`, `sub`, `mul`, `min`, `max`, `neg`, `abs`, `mulAdd`,
+`mulSub`, `sum` and `dot` for every type, `div` and `sqrt` for the floats, and
+`and`, `or`, `xor`, `not`, `shl`, `shr` and `shru` for `i32`. A shift takes its
+count after the arrays, as in `simd.shl(out, a, 3)`. A kernel of another type
+throws a `TypeError`.
 
 `setWideLimitBytes(bytes)` sets the array size up to which element-wise kernels
 process 8 vectors per loop iteration. Larger arrays use 1 vector per iteration.
@@ -95,7 +123,9 @@ wide. A negative number or NaN throws a `RangeError`.
 
 - `crates/core` holds the kernels and the VM. Both are generic over the element
   type and the vector width (`Simd<f64, 16>` and `Simd<f64, 2>`, `Simd<f32, 32>`
-  and `Simd<f32, 4>`) and are tested natively.
+  and `Simd<f32, 4>`, `Simd<i32, 32>` and `Simd<i32, 4>`) and are tested
+  natively. The `Vector` trait has the operations of every type, `FloatVector`
+  adds the floats' and `IntVector` the integers'.
 - `crates/wasm` holds the `extern "C"` exports over linear-memory offsets. It
   doesn't use wasm-bindgen.
 - `source/` is the TypeScript API, which Node runs directly. `expr.ts` builds a
@@ -105,8 +135,10 @@ wide. A negative number or NaN throws a `RangeError`.
 - The VM evaluates a program over blocks: for each block of elements, it runs
   every instruction over the block. A block's temporaries stay in L1 (32 KiB of
   scratch by default), and dispatch costs once per instruction per block.
-- Bytecode is validated once, by `vm_compile`. Running a program afterwards
-  needs no further validation.
+- Bytecode names its element type, and is validated once, by `vm_compile`: its
+  registers, that each opcode is of the type's family, each shift's count, and
+  that an `i32` program's constants are exact. One `vm_run` runs a program of
+  any type. Running needs no further validation.
 
 ## Commands
 
@@ -184,5 +216,5 @@ library's times don't depend on V8's tiers.
   which in Node 26 makes V8 check typed arrays for detachment in the rest of the
   process. The JS loops above ran with that, as they would in an application
   that uses the library.
-- **Not measured.** f32 throughput, other CPUs (x86 V8 lowers some simd128
-  operations differently), and browsers.
+- **Not measured.** f32 and i32 throughput, other CPUs (x86 V8 lowers some
+  simd128 operations differently), and browsers.

@@ -4,7 +4,13 @@ import { SimdArray, type DType } from './array.ts';
 import { compileGraph } from './compiler.ts';
 import { Expr, Graph, Reduction } from './expr.ts';
 import { instantiate, Heap, type Exports, type WasmSource } from './heap.ts';
-import { checkStatus, MAX_BLOCK, Opcode } from './opcodes.ts';
+import {
+    checkOperation,
+    checkStatus,
+    MAX_BLOCK,
+    Opcode,
+    OPCODE_NAMES
+} from './opcodes.ts';
 import {
     ElementwiseProgram,
     ReductionProgram,
@@ -34,14 +40,28 @@ export interface CompileOptions<D extends DType> extends ProgramOptions {
 
 type Build<R extends Expr | Reduction> = (...inputs: Expr[]) => R;
 /**
- * The element type that `from()` picks: `f32` for a Float32Array, either for
- * an ArrayLike that may be one, and `f64` otherwise.
+ * The element type that `from()` picks: `f32` for a Float32Array, `i32` for
+ * an Int32Array, any for an ArrayLike that may be either, and `f64`
+ * otherwise.
  */
 type DTypeOf<A> = A extends Float32Array
     ? 'f32'
-    : Float32Array extends A
-      ? DType
-      : 'f64';
+    : A extends Int32Array
+      ? 'i32'
+      : Float32Array extends A
+        ? DType
+        : Int32Array extends A
+          ? DType
+          : 'f64';
+type FloatDType = 'f64' | 'f32';
+/** The kernel exports of one element type */
+interface Kernels {
+    unary: Exports['unary_f64'];
+    binary: Exports['binary_f64'];
+    ternary: Exports['ternary_f64'];
+    sum: Exports['sum_f64'];
+    dot: Exports['dot_f64'];
+}
 type ProgramFor<R, D extends DType> = R extends Reduction
     ? ReductionProgram<D>
     : ElementwiseProgram<D>;
@@ -52,10 +72,12 @@ type ProgramFor<R, D extends DType> = R extends Reduction
  */
 export class PortableSimd {
     readonly #heap: Heap;
+    readonly #kernels: Record<DType, Kernels>;
 
     /** @internal Use `PortableSimd.load()`. */
     constructor(exports: Exports) {
         this.#heap = new Heap(exports);
+        this.#kernels = kernelsOf(exports);
     }
 
     static async load(options: LoadOptions = {}): Promise<PortableSimd> {
@@ -72,14 +94,20 @@ export class PortableSimd {
         return new SimdArray(this.#heap, 'f32', length);
     }
 
+    /** A zero-filled `i32` array in linear memory. */
+    i32(length: number): SimdArray<'i32'> {
+        return new SimdArray(this.#heap, 'i32', length);
+    }
+
     /**
-     * Copies `values` into a new array; the element type defaults to `f32`
-     * for a Float32Array and `f64` otherwise.
+     * Copies `values` into a new array, converted as `set()` converts them;
+     * the element type defaults to `f32` for a Float32Array, `i32` for an
+     * Int32Array and `f64` otherwise.
      */
     from<D extends DType>(values: ArrayLike<number>, dtype: D): SimdArray<D>;
     from<A extends ArrayLike<number>>(values: A): SimdArray<DTypeOf<A>>;
     from(values: ArrayLike<number>, dtype?: DType): SimdArray {
-        const type = dtype ?? (values instanceof Float32Array ? 'f32' : 'f64');
+        const type = dtype ?? dtypeOf(values);
         return new SimdArray(this.#heap, type, values.length).set(values);
     }
 
@@ -90,8 +118,10 @@ export class PortableSimd {
      *
      * The callback runs once, on symbolic inputs. Results are bit-identical
      * to evaluating the same JS operations per element (for `f32`, with every
-     * intermediate rounded by `Math.fround`), except that sums accumulate
-     * per vector lane.
+     * intermediate rounded by `Math.fround`, and for `i32` wrapped by `| 0`),
+     * except that float sums accumulate per vector lane. An operation that
+     * the element type doesn't have throws a TypeError, and an `i32` constant
+     * that isn't an integer from −2^31 to 2^32 − 1 a RangeError.
      */
     compile<R extends Expr | Reduction, D extends DType = 'f64'>(
         build: Build<R>,
@@ -123,7 +153,7 @@ export class PortableSimd {
         }
 
         const reduction = result instanceof Reduction;
-        const bytecode = compileGraph(result.node, inputs, reduction);
+        const bytecode = compileGraph(result.node, inputs, reduction, dtype);
         const Program = reduction ? ReductionProgram : ElementwiseProgram;
         return new Program(
             this.#heap,
@@ -160,7 +190,8 @@ export class PortableSimd {
         this.#binary(Opcode.Mul, out, a, b);
     }
 
-    div<D extends DType>(
+    /** For floats only: an `i32` array throws a TypeError. */
+    div<D extends FloatDType>(
         out: SimdArray<D>,
         a: SimdArray<D>,
         b: SimdArray<D>
@@ -192,11 +223,50 @@ export class PortableSimd {
         this.#unary(Opcode.Abs, out, a);
     }
 
-    sqrt<D extends DType>(out: SimdArray<D>, a: SimdArray<D>): void {
+    /** For floats only: an `i32` array throws a TypeError. */
+    sqrt<D extends FloatDType>(out: SimdArray<D>, a: SimdArray<D>): void {
         this.#unary(Opcode.Sqrt, out, a);
     }
 
-    /** `out = a * b + c`, rounded twice like the JS expression. */
+    /** `out = a & b`, for `i32` only: other arrays throw a TypeError. */
+    and(out: SimdArray<'i32'>, a: SimdArray<'i32'>, b: SimdArray<'i32'>): void {
+        this.#binary(Opcode.And, out, a, b);
+    }
+
+    /** `out = a | b`, for `i32` only. */
+    or(out: SimdArray<'i32'>, a: SimdArray<'i32'>, b: SimdArray<'i32'>): void {
+        this.#binary(Opcode.Or, out, a, b);
+    }
+
+    /** `out = a ^ b`, for `i32` only. */
+    xor(out: SimdArray<'i32'>, a: SimdArray<'i32'>, b: SimdArray<'i32'>): void {
+        this.#binary(Opcode.Xor, out, a, b);
+    }
+
+    /** `out = ~a`, for `i32` only. */
+    not(out: SimdArray<'i32'>, a: SimdArray<'i32'>): void {
+        this.#unary(Opcode.Not, out, a);
+    }
+
+    /** `out = a << count`, for `i32` only: the count is masked to 0–31. */
+    shl(out: SimdArray<'i32'>, a: SimdArray<'i32'>, count: number): void {
+        this.#shift(Opcode.Shl, out, a, count);
+    }
+
+    /** `out = a >> count`, for `i32` only, which copies the sign bit. */
+    shr(out: SimdArray<'i32'>, a: SimdArray<'i32'>, count: number): void {
+        this.#shift(Opcode.Shr, out, a, count);
+    }
+
+    /** `out = (a >>> count) | 0`, for `i32` only, which shifts in zeros. */
+    shru(out: SimdArray<'i32'>, a: SimdArray<'i32'>, count: number): void {
+        this.#shift(Opcode.Shru, out, a, count);
+    }
+
+    /**
+     * `out = a * b + c`, rounded twice like the JS expression; for `i32`,
+     * `(Math.imul(a, b) + c) | 0`.
+     */
     mulAdd<D extends DType>(
         out: SimdArray<D>,
         a: SimdArray<D>,
@@ -206,7 +276,10 @@ export class PortableSimd {
         this.#ternary(Opcode.MulAdd, out, a, b, c);
     }
 
-    /** `out = a * b - c`, rounded twice like the JS expression. */
+    /**
+     * `out = a * b - c`, rounded twice like the JS expression; for `i32`,
+     * `(Math.imul(a, b) - c) | 0`.
+     */
     mulSub<D extends DType>(
         out: SimdArray<D>,
         a: SimdArray<D>,
@@ -216,23 +289,27 @@ export class PortableSimd {
         this.#ternary(Opcode.MulSub, out, a, b, c);
     }
 
-    /** The sum of `a`, accumulated per vector lane. */
+    /**
+     * The sum of `a`, accumulated per vector lane. An `i32` sum wraps, as
+     * `s = (s + x) | 0` does, and equals the sequential loop's.
+     */
     sum(a: SimdArray): number {
         const heap = this.#heap;
-        const x = heap.exports;
-        return a.dtype === 'f64'
-            ? x.sum_f64(a.pointerIn(heap), a.length)
-            : x.sum_f32(a.pointerIn(heap), a.length);
+        return this.#kernels[a.dtype].sum(a.pointerIn(heap), a.length);
     }
 
-    /** `sum(a * b)`, accumulated per vector lane, without FMA. */
+    /**
+     * `sum(a * b)`, accumulated per vector lane, without FMA. An `i32` sum
+     * wraps, as `s = (s + Math.imul(x, y)) | 0` does.
+     */
     dot<D extends DType>(a: SimdArray<D>, b: SimdArray<D>): number {
         const len = sameShape(a, b);
         const heap = this.#heap;
-        const x = heap.exports;
-        return a.dtype === 'f64'
-            ? x.dot_f64(a.pointerIn(heap), b.pointerIn(heap), len)
-            : x.dot_f32(a.pointerIn(heap), b.pointerIn(heap), len);
+        return this.#kernels[a.dtype].dot(
+            a.pointerIn(heap),
+            b.pointerIn(heap),
+            len
+        );
     }
 
     /**
@@ -258,13 +335,15 @@ export class PortableSimd {
         a: SimdArray<D>
     ): void {
         const len = sameShape(out, a);
+        checkOperation(OPCODE_NAMES[op], out.dtype);
         const heap = this.#heap;
-        const kernel =
-            out.dtype === 'f64'
-                ? heap.exports.unary_f64
-                : heap.exports.unary_f32;
         checkStatus(
-            kernel(op, out.pointerIn(heap), a.pointerIn(heap), len),
+            this.#kernels[out.dtype].unary(
+                op,
+                out.pointerIn(heap),
+                a.pointerIn(heap),
+                len
+            ),
             'kernel failed'
         );
     }
@@ -276,13 +355,10 @@ export class PortableSimd {
         b: SimdArray<D>
     ): void {
         const len = sameShape(out, a, b);
+        checkOperation(OPCODE_NAMES[op], out.dtype);
         const heap = this.#heap;
-        const kernel =
-            out.dtype === 'f64'
-                ? heap.exports.binary_f64
-                : heap.exports.binary_f32;
         checkStatus(
-            kernel(
+            this.#kernels[out.dtype].binary(
                 op,
                 out.pointerIn(heap),
                 a.pointerIn(heap),
@@ -302,12 +378,8 @@ export class PortableSimd {
     ): void {
         const len = sameShape(out, a, b, c);
         const heap = this.#heap;
-        const kernel =
-            out.dtype === 'f64'
-                ? heap.exports.ternary_f64
-                : heap.exports.ternary_f32;
         checkStatus(
-            kernel(
+            this.#kernels[out.dtype].ternary(
                 op,
                 out.pointerIn(heap),
                 a.pointerIn(heap),
@@ -318,6 +390,61 @@ export class PortableSimd {
             'kernel failed'
         );
     }
+
+    /** The export masks the count to 0–31, as JS masks it */
+    #shift(
+        op: Opcode,
+        out: SimdArray<'i32'>,
+        a: SimdArray<'i32'>,
+        count: number
+    ): void {
+        const len = sameShape(out, a);
+        checkOperation(OPCODE_NAMES[op], out.dtype);
+        const heap = this.#heap;
+        checkStatus(
+            heap.exports.shift_i32(
+                op,
+                out.pointerIn(heap),
+                a.pointerIn(heap),
+                count,
+                len
+            ),
+            'kernel failed'
+        );
+    }
+}
+
+function dtypeOf(values: ArrayLike<number>): DType {
+    if (values instanceof Float32Array) {
+        return 'f32';
+    }
+    return values instanceof Int32Array ? 'i32' : 'f64';
+}
+
+function kernelsOf(exports: Exports): Record<DType, Kernels> {
+    return {
+        f64: {
+            unary: exports.unary_f64,
+            binary: exports.binary_f64,
+            ternary: exports.ternary_f64,
+            sum: exports.sum_f64,
+            dot: exports.dot_f64
+        },
+        f32: {
+            unary: exports.unary_f32,
+            binary: exports.binary_f32,
+            ternary: exports.ternary_f32,
+            sum: exports.sum_f32,
+            dot: exports.dot_f32
+        },
+        i32: {
+            unary: exports.unary_i32,
+            binary: exports.binary_i32,
+            ternary: exports.ternary_i32,
+            sum: exports.sum_i32,
+            dot: exports.dot_i32
+        }
+    };
 }
 
 /** Checks that arrays share an element type and length; returns the length. */

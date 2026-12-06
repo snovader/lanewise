@@ -1,7 +1,7 @@
 import { afterEach, describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
 import type { DType, Expr, SimdArray } from 'portable-simd';
-import { block, build, dtype, expressionCase, wideLimit } from './arbitraries.ts';
+import { block, build, expressionCase, floatType, wideLimit } from './arbitraries.ts';
 import { expectSameElements } from './expectations.ts';
 import { simd, DEFAULT_WIDE_LIMIT } from './instance.ts';
 import { evaluate } from './reference.ts';
@@ -20,9 +20,9 @@ function arraysOf<D extends DType>(
 }
 
 describe('compiled expressions', () => {
-    it.prop([expressionCase, dtype, block, wideLimit], { numRuns: 200 })(
+    it.prop([expressionCase, block, wideLimit], { numRuns: 300 })(
         'are bit-identical to the same JS operations on each element',
-        ({ recipe, arrays }, type, blockSize, limit) => {
+        ({ dtype: type, recipe, arrays }, blockSize, limit) => {
             simd.setWideLimitBytes(limit);
             using stack = new DisposableStack();
             const inputs = arraysOf(stack, type, arrays);
@@ -41,7 +41,7 @@ describe('compiled expressions', () => {
         }
     );
 
-    it.prop([fc.nat({ max: 3000 }), dtype])(
+    it.prop([fc.nat({ max: 3000 }), floatType])(
         'may write into one of their inputs',
         (length, type) => {
             using a = simd.from(
@@ -102,6 +102,47 @@ describe('compiled expressions', () => {
         expect(sum.run(out)).toBe(simd.sum(out));
     });
 
+    it('rejects an operation that the element type lacks with a TypeError', () => {
+        const i32 = { dtype: 'i32' as const };
+
+        expect(() => simd.compile(x => x.div(2), i32)).toThrow(
+            new TypeError('div needs a float element type, not i32')
+        );
+        expect(() => simd.compile(x => x.sqrt(), i32)).toThrow(
+            new TypeError('sqrt needs a float element type, not i32')
+        );
+        // Before it converts a constant that i32 can't take
+        expect(() => simd.compile(x => x.div(1.5), i32)).toThrow(
+            new TypeError('div needs a float element type, not i32')
+        );
+        for (const type of ['f64', 'f32'] as const) {
+            const options = { dtype: type };
+            const error = (name: string): TypeError =>
+                new TypeError(`${name} needs an integer element type, not ${type}`);
+            expect(() => simd.compile(x => x.and(x), options)).toThrow(error('and'));
+            expect(() => simd.compile(x => x.or(1), options)).toThrow(error('or'));
+            expect(() => simd.compile(x => x.xor(1), options)).toThrow(error('xor'));
+            expect(() => simd.compile(x => x.not(), options)).toThrow(error('not'));
+            expect(() => simd.compile(x => x.shl(1), options)).toThrow(error('shl'));
+            expect(() => simd.compile(x => x.shr(1), options)).toThrow(error('shr'));
+            expect(() => simd.compile(x => x.shru(1), options)).toThrow(error('shru'));
+        }
+    });
+
+    it.prop([
+        fc.oneof(
+            fc.double().filter(x => !Number.isInteger(x)),
+            fc.nat().map(x => 2 ** 32 + x),
+            fc.nat().map(x => -(2 ** 31) - 1 - x)
+        )
+    ])('rejects an i32 constant that is not an integer from -2^31 to 2^32 - 1', value => {
+        expect(() => simd.compile(x => x.add(value), { dtype: 'i32' })).toThrow(
+            new RangeError(
+                `an i32 constant must be an integer from -2^31 to 2^32 - 1, not ${value}`
+            )
+        );
+    });
+
     it('rejects a block size that is not an integer from 0 to 65,536', () => {
         for (const size of [-1, 1.5, Number.NaN, 2 ** 16 + 1, Number.POSITIVE_INFINITY]) {
             expect(() => simd.compile(x => x.neg(), { block: size })).toThrow(
@@ -150,6 +191,46 @@ describe('fusion and scheduling', () => {
             't0 = add in0, -0',
             't0 = sub t0, -0',
             'out = mul t0, 0'
+        ]);
+    });
+
+    it('wraps an i32 constant from -2^31 to 2^32 - 1 as | 0 does', () => {
+        const masks = simd.compile(
+            a =>
+                a
+                    .and(0xff000000)
+                    .or(-0)
+                    .xor(2 ** 32 - 1),
+            {
+                dtype: 'i32'
+            }
+        );
+
+        expect(masks.listing).toStrictEqual([
+            't0 = and in0, -16777216',
+            't0 = or t0, 0',
+            'out = xor t0, -1'
+        ]);
+    });
+
+    it('lists a shift count, masked to 0-31, as its second operand', () => {
+        const shifts = simd.compile(a => a.shl(33).shr(31).shru(-1), { dtype: 'i32' });
+
+        expect(shifts.listing).toStrictEqual([
+            't0 = shl in0, 1',
+            't0 = shr t0, 31',
+            'out = shru t0, 31'
+        ]);
+    });
+
+    it('fuses an i32 product with one use as it fuses a float one', () => {
+        const options = { dtype: 'i32' as const };
+
+        expect(simd.compile((a, b, c) => a.mul(b).add(c), options).listing).toStrictEqual([
+            'out = muladd in0, in1, in2'
+        ]);
+        expect(simd.compile((a, b) => a.mul(b).sum(), options).listing).toStrictEqual([
+            'acc0 = dot in0, in1'
         ]);
     });
 

@@ -96,12 +96,8 @@ abstract class CompiledProgram<D extends DType> {
         }
 
         const accs = buffer + accumulatorOffset(this.#nArgs);
-        const run =
-            this.dtype === 'f64'
-                ? heap.exports.vm_run_f64
-                : heap.exports.vm_run_f32;
         checkStatus(
-            run(
+            heap.exports.vm_run(
                 handle,
                 buffer,
                 this.#nArgs,

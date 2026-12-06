@@ -2,12 +2,14 @@
 
 import type { Heap } from './heap.ts';
 
-export type DType = 'f64' | 'f32';
+export type DType = 'f64' | 'f32' | 'i32';
 export type TypedArrayOf<D extends DType> = D extends 'f64'
     ? Float64Array
-    : Float32Array;
+    : D extends 'f32'
+      ? Float32Array
+      : Int32Array;
 
-const BYTES: Record<DType, number> = { f64: 8, f32: 4 };
+const BYTES: Record<DType, number> = { f64: 8, f32: 4, i32: 4 };
 
 interface Allocation {
     heap: Heap;
@@ -19,9 +21,10 @@ interface Allocation {
 const registry = new FinalizationRegistry<Allocation>(release);
 
 /**
- * A fixed-length array of `f64` or `f32` in WASM linear memory, where the
- * kernels read and write it without copies. Create one with
- * `PortableSimd.f64`, `f32` or `from`; free it with `free()` or `using`.
+ * A fixed-length array of `f64`, `f32` or `i32` in WASM linear memory, where
+ * the kernels read and write it without copies. Create one with
+ * `PortableSimd.f64`, `f32`, `i32` or `from`; free it with `free()` or
+ * `using`.
  */
 export class SimdArray<D extends DType = DType> {
     readonly dtype: D;
@@ -29,7 +32,7 @@ export class SimdArray<D extends DType = DType> {
     #allocation: Allocation | null;
     #view: TypedArrayOf<D> | null = null;
 
-    /** @internal Use `PortableSimd.f64`, `f32` or `from`. */
+    /** @internal Use `PortableSimd.f64`, `f32`, `i32` or `from`. */
     constructor(heap: Heap, dtype: D, length: number) {
         if (!Number.isSafeInteger(length) || length < 0) {
             throw new RangeError(`invalid length ${length}`);
@@ -77,7 +80,11 @@ export class SimdArray<D extends DType = DType> {
         return this.#view;
     }
 
-    /** Copies `values` in, starting at element `offset`. */
+    /**
+     * Copies `values` in, starting at element `offset`, converted as the
+     * typed array converts them: an `i32` array truncates and wraps, as `| 0`
+     * does.
+     */
     set(values: ArrayLike<number>, offset = 0): this {
         this.view().set(values, offset);
         return this;
@@ -115,6 +122,12 @@ export class SimdArray<D extends DType = DType> {
     }
 }
 
+const VIEWS = {
+    f64: Float64Array,
+    f32: Float32Array,
+    i32: Int32Array
+} as const;
+
 export function bytesPerElement(dtype: DType): number {
     return BYTES[dtype];
 }
@@ -125,11 +138,8 @@ function makeView<D extends DType>(
     ptr: number,
     length: number
 ): TypedArrayOf<D> {
-    const view =
-        dtype === 'f64'
-            ? new Float64Array(buffer, ptr, length)
-            : new Float32Array(buffer, ptr, length);
-    return view as TypedArrayOf<D>;
+    const View = VIEWS[dtype];
+    return new View(buffer, ptr, length) as TypedArrayOf<D>;
 }
 
 function release({ heap, ptr, bytes }: Allocation): void {

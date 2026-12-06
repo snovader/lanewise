@@ -2,7 +2,7 @@
   "name": "portable-simd",
   "version": "0.1.0",
   "description": "Array expressions on Rust std::simd kernels compiled to WebAssembly",
-  "license": "MIT OR Apache-2.0",
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": {

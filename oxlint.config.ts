@@ -8,7 +8,7 @@ export default defineConfig({
     ignorePatterns: ['.yarn', 'dist', 'target'],
     rules: {
         // The tests and benchmarks import the library by the name that
-        // package.json's `exports` give it, `portable-simd`, rather than by
+        // package.json's `exports` give it, `lanewise`, rather than by
         // `../source/index.ts`
         'import/no-relative-parent-imports': 'error'
     }

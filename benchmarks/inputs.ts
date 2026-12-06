@@ -1,7 +1,7 @@
 // The arrays that the benchmarks run on: the same values in JS-owned typed
 // arrays and in linear memory, in several sets that a variant takes in turn.
 import { compiledCopy } from 'benk';
-import type { PortableSimd, SimdArray } from 'portable-simd';
+import type { Lanewise, SimdArray } from 'lanewise';
 
 /**
  * Sets of input that each variant takes in turn. With one set, V8 inlines a
@@ -24,7 +24,7 @@ export interface InputSets {
 
 /** `turns` sets of `length` elements in (−4, 4), as JS and WASM arrays */
 export function inputSets(
-    simd: PortableSimd,
+    simd: Lanewise,
     length: number,
     turns = TURNS
 ): InputSets {

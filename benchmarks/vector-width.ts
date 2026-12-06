@@ -9,7 +9,7 @@
 //
 // Run: yarn bench:width, with benk's options after it.
 import { bench, inTurn, type Group } from 'benk';
-import { PortableSimd, type SimdArray } from 'portable-simd';
+import { Lanewise, type SimdArray } from 'lanewise';
 import { inputSets, operandsCall, type Operands } from './inputs.ts';
 
 const LENGTHS = [512, 1024, 2048, 4096, 8192, 16_384, 65_536];
@@ -18,7 +18,7 @@ const LENGTHS = [512, 1024, 2048, 4096, 8192, 16_384, 65_536];
 const WIDE = 2 ** 31 - 1;
 const NARROW = 0;
 
-const simd = await PortableSimd.load();
+const simd = await Lanewise.load();
 
 type F64 = SimdArray<'f64'>;
 

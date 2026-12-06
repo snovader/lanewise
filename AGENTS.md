@@ -166,7 +166,7 @@ them: the author does.
 
 - Test the public API, not the implementation. Assert what a caller can observe:
   results, listings, and errors raised. The tests import the library by its
-  package name, `portable-simd`.
+  package name, `lanewise`.
 - Write tests with hypotes, which has Vitest's `describe`, `it` and `expect` on
   Node's test runner. Compare arrays of numbers with `expectSameElements`, of
   `test/expectations.ts`, which compares with Object.is: `toStrictEqual` doesn't
@@ -198,14 +198,14 @@ them: the author does.
 - Name TypeScript files in kebab-case, as `vector-width.ts`. oxlint checks the
   files' names.
 - `yarn build` bundles `source/index.ts` into `dist/index.js` with rolldown,
-  writes `dist/portable_simd.wasm` with `scripts/build-wasm.ts`, and the
-  declarations with `tsc -p tsconfig.dist.json`. `yarn build:wasm` rebuilds only
-  the WASM module. `PortableSimd.load()` reads the module beside the bundle by
-  default, and the tests and benchmarks need it.
+  writes `dist/lanewise.wasm` with `scripts/build-wasm.ts`, and the declarations
+  with `tsc -p tsconfig.dist.json`. `yarn build:wasm` rebuilds only the WASM
+  module. `Lanewise.load()` reads the module beside the bundle by default, and
+  the tests and benchmarks need it.
 - The package's `exports` name the TypeScript source, which Node doesn't strip
   in `node_modules`, so the published package's `publishConfig` names the bundle
-  and its declarations. The `portable-simd-dist` condition resolves the package
-  to the bundle in this repository too: `yarn test:dist` builds it and runs the
+  and its declarations. The `lanewise-dist` condition resolves the package to
+  the bundle in this repository too: `yarn test:dist` builds it and runs the
   tests against it.
 - Pack and publish with Yarn, whose `publishConfig` replaces the `exports`:
   `prepack` builds the package and refuses npm.
@@ -244,18 +244,26 @@ them: the author does.
 
 - Run the checks from the repository's root: `yarn format:check`,
   `yarn lint:check`, `yarn typecheck`, and `yarn test`, which runs
-  `cargo test -p portable-simd-core` and then the hypotes tests. Rebuild with
+  `cargo test -p lanewise-core` and then the hypotes tests. Rebuild with
   `yarn build` or `yarn build:wasm` first after changing Rust. Run
   `yarn test:dist` after changing the build or the package's exports.
 - For Rust, run `cargo fmt --all -- --check`,
-  `cargo clippy -p portable-simd-core --all-targets -- -D warnings`, and, for
-  the WebAssembly crate,
-  `cargo clippy -p portable-simd-wasm --target wasm32-unknown-unknown -- -D warnings`.
+  `cargo clippy -p lanewise-core --all-targets -- -D warnings`, and, for the
+  WebAssembly crate,
+  `cargo clippy -p lanewise-wasm --target wasm32-unknown-unknown -- -D warnings`.
   `.cargo/config.toml` turns on simd128 for wasm32, unless `RUSTFLAGS` is set,
   even to nothing: the wasm crate then refuses to compile.
 - CI runs these checks: `.github/workflows/ci.yml` runs the Node checks, the
   Rust checks, and the tests on Ubuntu, macOS and Windows, on Node 24 and 26.
-  Its `Checks` job passes when every other job passed.
+  Its `Checks` job passes when every other job passed, and the main branch's
+  ruleset requires it.
+- Dependabot updates the actions and the npm packages daily, as
+  `.github/dependabot.yml` says, and `.github/workflows/dependabot.yml` approves
+  its pull requests and turns on auto-merge.
+- `.github/workflows/release.yml` publishes the package to npm when a release is
+  published on GitHub, whose tag names the version in `package.json`, as
+  `v1.2.3`. It runs CI on the tag first, and publishes from the `npm`
+  environment with npm's trusted publishing.
 - `yarn bench` and `yarn bench:width` run the benchmarks, with benk's options
   after them, such as `--sample-ms 5` or `--filter`.
 - `yarn typecheck` checks the types with `tsrs --fast`, a Rust port of

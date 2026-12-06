@@ -1,13 +1,13 @@
 [package]
-name = "portable-simd-wasm"
+name = "lanewise-wasm"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
 [lib]
-name = "portable_simd"
+name = "lanewise"
 crate-type = ["cdylib"]
 
 [dependencies]
-simd_core = { package = "portable-simd-core", path = "../core" }
+simd_core = { package = "lanewise-core", path = "../core" }

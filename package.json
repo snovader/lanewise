@@ -1,12 +1,21 @@
 {
-  "name": "portable-simd",
+  "name": "lanewise",
   "version": "0.1.0",
   "description": "Array expressions on Rust std::simd kernels compiled to WebAssembly",
   "license": "MIT",
+  "author": "snovader",
+  "homepage": "https://github.com/snovader/lanewise#readme",
+  "bugs": {
+    "url": "https://github.com/snovader/lanewise/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/snovader/lanewise.git"
+  },
   "type": "module",
   "exports": {
     ".": {
-      "portable-simd-dist": "./dist/index.js",
+      "lanewise-dist": "./dist/index.js",
       "default": "./source/index.ts"
     }
   },
@@ -34,8 +43,8 @@
     "lint:check": "oxlint",
     "lint:write": "oxlint --fix",
     "prepack": "node scripts/require-yarn.ts && yarn build",
-    "test": "cargo test -p portable-simd-core && node --no-strip-types --import @snovader/node-hooks/register --enable-source-maps --test 'test/**/*.test.ts'",
-    "test:dist": "yarn build && NODE_OPTIONS=--conditions=portable-simd-dist yarn test",
+    "test": "cargo test -p lanewise-core && node --no-strip-types --import @snovader/node-hooks/register --enable-source-maps --test 'test/**/*.test.ts'",
+    "test:dist": "yarn build && NODE_OPTIONS=--conditions=lanewise-dist yarn test",
     "test:watch": "node --no-strip-types --import @snovader/node-hooks/register --enable-source-maps --test --watch 'test/**/*.test.ts'",
     "typecheck": "tsrs -p . --fast"
   },

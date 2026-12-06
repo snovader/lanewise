@@ -21,7 +21,7 @@ const registry = new FinalizationRegistry<Allocation>(release);
 /**
  * A fixed-length array of `f64` or `f32` in WASM linear memory, where the
  * kernels read and write it without copies. Create one with
- * `PortableSimd.f64`, `f32` or `from`; free it with `free()` or `using`.
+ * `Lanewise.f64`, `f32` or `from`; free it with `free()` or `using`.
  */
 export class SimdArray<D extends DType = DType> {
     readonly dtype: D;
@@ -29,7 +29,7 @@ export class SimdArray<D extends DType = DType> {
     #allocation: Allocation | null;
     #view: TypedArrayOf<D> | null = null;
 
-    /** @internal Use `PortableSimd.f64`, `f32` or `from`. */
+    /** @internal Use `Lanewise.f64`, `f32` or `from`. */
     constructor(heap: Heap, dtype: D, length: number) {
         if (!Number.isSafeInteger(length) || length < 0) {
             throw new RangeError(`invalid length ${length}`);
@@ -53,7 +53,7 @@ export class SimdArray<D extends DType = DType> {
     pointerIn(heap: Heap): number {
         const allocation = this.#live();
         if (allocation.heap !== heap) {
-            throw new TypeError('an array of another PortableSimd instance');
+            throw new TypeError('an array of another Lanewise instance');
         }
         return allocation.ptr;
     }

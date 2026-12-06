@@ -8,12 +8,12 @@ intent, not a requirement to preserve every detail.
 
 - Give each function, class, and module a clear scope of responsibility. For
   example, in Rust, `vector.rs` gives the vector types JS's semantics,
-  `kernels.rs` loops over arrays, `ops.rs` chooses the vector width, and `vm.rs`
-  validates and runs bytecode; `crates/wasm` only exports them over
-  linear-memory offsets. In TypeScript, `expr.ts` builds the expression graph,
-  `compiler.ts` lowers it to bytecode, `program.ts` runs bytecode, `array.ts`
-  owns an allocation, `heap.ts` owns the instance's memory, and `index.ts` is
-  the API.
+  `kernels.rs` loops over arrays, `ops.rs` chooses the vector width, `vm.rs`
+  validates and runs bytecode, and `memory.rs` decides how linear memory grows;
+  `crates/wasm` only exports them over linear-memory offsets. In TypeScript,
+  `expr.ts` builds the expression graph, `compiler.ts` lowers it to bytecode,
+  `program.ts` runs bytecode, `array.ts` owns an allocation, `heap.ts` owns the
+  instance's memory, and `index.ts` is the API.
 - Search for existing implementations and related abstractions before adding
   code. Always consider reusability and where behavior belongs. Keep a helper
   local when its responsibility is local; share it when it has a coherent role
@@ -124,7 +124,10 @@ them: the author does.
 - `crates/core` is tested natively, with `cargo test`, and compiles to
   `wasm32-unknown-unknown` with `simd128`. `crates/wasm` exports `extern "C"`
   functions over linear-memory offsets, without wasm-bindgen, and keeps no logic
-  of its own beyond the scratch buffers.
+  of its own beyond the scratch buffers and the global allocator. That's
+  dlmalloc, as std links it for wasm32, with a system layer that grows memory by
+  the policy of `memory.rs`: the layer is where memory grows, and it can't be
+  tested natively, while the policy is.
 - V8 compiles a WebAssembly function lazily, and whole, on its first call, so
   what's inlined into an export is compiled on its first call even if the call
   doesn't run it. `Program::run_with` is `#[inline(never)]`, one function per
@@ -136,6 +139,16 @@ them: the author does.
   module with `--wasm`. For the steady calls, benk's `compareBuilds()` times
   both builds in one process, as `results/vm-split-calls.txt` describes: this
   repository has no script for it yet.
+- Linear memory grows by half its size, up to 64 MiB, and by less when the
+  memory can't take that, down to the request. In V8 a grow sets the access of
+  every page from the memory's start, and on macOS that costs more with each
+  earlier grow that pages were written between, not with the memory's size.
+  Growing by each request made a fill of 512 MiB in arrays of 64 KiB take 514
+  ms, where the policy takes 65 ms. What matters is the count of grows, which
+  the policy keeps under 80 up to 4 GiB; the step bounds the memory held beyond
+  the arrays. `yarn bench:allocation` times first allocations and gives the
+  memory that they leave, in `results/allocation.txt`. Change the policy only
+  with a new measurement.
 - Each `unsafe` block has a `SAFETY` comment that says which invariant makes it
   sound.
 - For element-wise operations, wide vectors (8 v128 per loop iteration) are
@@ -243,7 +256,8 @@ them: the author does.
 - Pack and publish with Yarn, whose `publishConfig` replaces the `exports`:
   `prepack` builds the package and refuses npm.
 - The library has no runtime dependencies. Adding one needs strong
-  justification.
+  justification. The WebAssembly module links the `dlmalloc` crate, which std
+  links for wasm32 anyway, at the version that std pins.
 
 ## Documentation
 

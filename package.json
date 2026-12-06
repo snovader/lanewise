@@ -1,0 +1,27 @@
+{
+  "name": "portable-simd",
+  "version": "0.1.0",
+  "description": "Array expressions on Rust std::simd kernels compiled to WebAssembly",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "dist/portable_simd.wasm"
+  ],
+  "engines": {
+    "node": ">=23.6"
+  },
+  "scripts": {
+    "build": "sh scripts/build.sh",
+    "test": "cargo test -p portable-simd-core && node --test test/",
+    "typecheck": "tsc",
+    "bench": "node bench/bench.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}

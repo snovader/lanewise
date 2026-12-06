@@ -1,0 +1,145 @@
+//! Loops over raw pointers, generic over the vector type.
+//!
+//! Kernels take raw pointers so that callers can hand over WASM linear memory
+//! and so that an output may alias an input: element-wise kernels read lane
+//! `i` of every input before writing lane `i` of the output.
+//!
+//! Scalar tails run the same vector operation on splatted values, so they
+//! round exactly like the vector body.
+
+use crate::vector::{Element, Vector};
+
+/// `out[i] = f(a[i])`.
+///
+/// # Safety
+/// The pointers must be valid for `len` elements; `out` may alias `a`.
+#[inline(always)]
+pub unsafe fn map1<T: Element, V: Vector<T>>(out: *mut T, a: *const T, len: usize, f: impl Fn(V) -> V) {
+    let mut i = 0;
+    unsafe {
+        while i + V::LANES <= len {
+            f(V::load(a.add(i))).store(out.add(i));
+            i += V::LANES;
+        }
+        while i < len {
+            *out.add(i) = f(V::splat(*a.add(i))).first();
+            i += 1;
+        }
+    }
+}
+
+/// `out[i] = f(a[i], b[i])`.
+///
+/// # Safety
+/// The pointers must be valid for `len` elements; `out` may alias an input.
+#[inline(always)]
+pub unsafe fn map2<T: Element, V: Vector<T>>(out: *mut T, a: *const T, b: *const T, len: usize, f: impl Fn(V, V) -> V) {
+    let mut i = 0;
+    unsafe {
+        while i + V::LANES <= len {
+            f(V::load(a.add(i)), V::load(b.add(i))).store(out.add(i));
+            i += V::LANES;
+        }
+        while i < len {
+            *out.add(i) = f(V::splat(*a.add(i)), V::splat(*b.add(i))).first();
+            i += 1;
+        }
+    }
+}
+
+/// `out[i] = f(a[i], b[i], c[i])`.
+///
+/// # Safety
+/// The pointers must be valid for `len` elements; `out` may alias an input.
+#[inline(always)]
+pub unsafe fn map3<T: Element, V: Vector<T>>(
+    out: *mut T,
+    a: *const T,
+    b: *const T,
+    c: *const T,
+    len: usize,
+    f: impl Fn(V, V, V) -> V,
+) {
+    let mut i = 0;
+    unsafe {
+        while i + V::LANES <= len {
+            f(V::load(a.add(i)), V::load(b.add(i)), V::load(c.add(i))).store(out.add(i));
+            i += V::LANES;
+        }
+        while i < len {
+            *out.add(i) = f(V::splat(*a.add(i)), V::splat(*b.add(i)), V::splat(*c.add(i))).first();
+            i += 1;
+        }
+    }
+}
+
+/// Adds `f(a[i], b[i])` lane-wise into `acc`; tail elements go to lane 0.
+///
+/// The accumulator stays a vector so that the VM can carry it across blocks:
+/// a blocked reduction then sums in the same order as an unblocked one when
+/// the block size is a multiple of the lane count.
+///
+/// # Safety
+/// The pointers must be valid for `len` elements.
+#[inline(always)]
+pub unsafe fn accumulate2<T: Element, V: Vector<T>>(
+    mut acc: V,
+    a: *const T,
+    b: *const T,
+    len: usize,
+    f: impl Fn(V, V) -> V,
+) -> V {
+    let mut i = 0;
+    unsafe {
+        while i + V::LANES <= len {
+            acc = acc + f(V::load(a.add(i)), V::load(b.add(i)));
+            i += V::LANES;
+        }
+        while i < len {
+            let term = f(V::splat(*a.add(i)), V::splat(*b.add(i)));
+            acc.set_first((V::splat(acc.first()) + term).first());
+            i += 1;
+        }
+    }
+    acc
+}
+
+/// Adds `a[i]` lane-wise into `acc`; tail elements go to lane 0.
+///
+/// # Safety
+/// `a` must be valid for `len` elements.
+#[inline(always)]
+pub unsafe fn accumulate1<T: Element, V: Vector<T>>(mut acc: V, a: *const T, len: usize) -> V {
+    let mut i = 0;
+    unsafe {
+        while i + V::LANES <= len {
+            acc = acc + V::load(a.add(i));
+            i += V::LANES;
+        }
+        while i < len {
+            acc.set_first((V::splat(acc.first()) + V::splat(*a.add(i))).first());
+            i += 1;
+        }
+    }
+    acc
+}
+
+/// Fills `out[..len]` with `value`.
+///
+/// # Safety
+/// `out` must be valid for `len` writes.
+#[inline(always)]
+pub unsafe fn fill<T: Element, V: Vector<T>>(out: *mut T, value: T, len: usize) {
+    let v = V::splat(value);
+    let mut i = 0;
+    unsafe {
+        while i + V::LANES <= len {
+            v.store(out.add(i));
+            i += V::LANES;
+        }
+        while i < len {
+            *out.add(i) = value;
+            i += 1;
+        }
+    }
+}

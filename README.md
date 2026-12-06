@@ -75,7 +75,12 @@ Arrays (`SimdArray<'f64' | 'f32' | 'i32'>`):
   `simd.from(values, dtype?)` copies values in. Without `dtype`, a
   `Float32Array` gives an `f32` array, an `Int32Array` an `i32` array, and other
   values an `f64` array. The result's type says so, and is `SimdArray` for an
-  `ArrayLike` that may be either.
+  `ArrayLike` that may be either. `from` writes each element once, without
+  zeroing the array first: on memory that a freed array released, that made it
+  take 0.67–0.74× as long from 1,024 elements, as
+  [results/from-uninit.txt](results/from-uninit.txt) shows. An `ArrayLike` whose
+  `length` changes between reads leaves the elements beyond what was copied
+  unspecified.
 - A length that isn't a non-negative integer throws a `RangeError`, as does an
   array that linear memory can't hold. A wasm32 memory holds at most 4 GiB.
 - `view()` returns a typed array over the elements. Get a new view after any

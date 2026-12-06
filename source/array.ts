@@ -31,15 +31,20 @@ export class SimdArray<D extends DType = DType> {
     #allocation: Allocation | null;
     #view: TypedArrayOf<D> | null = null;
 
-    /** @internal Use `Lanewise.f64`, `f32`, `i32` or `from`. */
-    constructor(heap: Heap, dtype: D, length: number) {
+    /**
+     * @internal Use `Lanewise.f64`, `f32`, `i32` or `from`. An array that
+     * isn't `zeroed` holds whatever the memory held, for a caller that writes
+     * every element before returning it, as `from` does.
+     */
+    constructor(heap: Heap, dtype: D, length: number, zeroed = true) {
         if (!Number.isSafeInteger(length) || length < 0) {
             throw new RangeError(`invalid length ${length}`);
         }
         const bytes = length * BYTES[dtype];
         this.dtype = dtype;
         this.length = length;
-        this.#allocation = { heap, ptr: heap.alloc(bytes), bytes };
+        const ptr = zeroed ? heap.alloc(bytes) : heap.allocUninit(bytes);
+        this.#allocation = { heap, ptr, bytes };
         registry.register(this, this.#allocation, this);
     }
 

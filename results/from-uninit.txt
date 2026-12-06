@@ -1,0 +1,76 @@
+benk's compareBuilds() on from() and free(), --sample-ms 5 --processes 3: base is main's bundle and module, built at 42a1106, and head this change's, whose from() allocates without zeroing, as set() writes every element. Each variant's run is a compiledCopy(), so that the builds share no call site's feedback. The reused block is the one that free() just released; the fresh pages are those of new instances, loaded untimed, filled with 256 copies of 8,192 elements that are kept. The script was a scratch file: this repository has no script for compareBuilds() yet.
+
+Node v26.13.1, V8 14.6.202.34-node.40, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register. Process state: entry script from TypeScript source.
+Per call, of at least 31 interleaved rounds of 5 ms per variant after 10 warm-up rounds, in an order that rotates each variant through each position:
+the fastest and median round, the interquartile range as a share of the median, the ratio to the group's first variant by the statistic that the group leads with, a 95% interval of the median of the per-round ratios, and the bytes allocated on the heap and in array buffers outside it.
+Comparing head, dist/index.js, with base, target/base/dist/index.js: each group is a variant of the two, as group / variant, of base, head, and base's A/A copy. This process loaded base first.
+
+from() of 16 elements, free() / reused block: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                 150 ns     157 ns     2.3%    1.00×                      340 B         0 B
+  head                 151 ns     156 ns     2.1%    1.00×      0.98–1.00       340 B         0 B
+  base A/A             152 ns     158 ns     3.8%    1.01×      0.99–1.01       340 B         0 B
+
+from() of 1024 elements, free() / reused block: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                 321 ns     336 ns     6.0%    1.00×                      340 B         0 B
+  head                 238 ns     250 ns     4.7%    0.74×      0.73–0.75       340 B         0 B
+  base A/A             315 ns     334 ns     5.8%    0.98×      0.96–1.01       340 B         0 B
+
+from() of 65536 elements, free() / reused block: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                12.3 µs    12.4 µs     0.6%    1.00×                      340 B         0 B
+  head                8.24 µs    8.28 µs     0.9%    0.67×      0.67–0.67       340 B         0 B
+  base A/A            12.3 µs    12.4 µs     0.5%    1.00×      1.00–1.00       340 B         0 B
+
+from() of 1048576 elements, free() / reused block: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                 200 µs     202 µs     2.3%    1.00×                      338 B         0 B
+  head                 135 µs     137 µs     2.6%    0.68×      0.67–0.68       339 B         0 B
+  base A/A             200 µs     203 µs     2.7%    1.00×      1.00–1.01       342 B         0 B
+
+from() of 8,192 elements, 256 kept, on a fresh instance / fresh pages: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                1.79 ms    1.93 ms     7.8%    1.00×                  136,824 B         0 B
+  head                1.70 ms    1.83 ms     5.5%    0.96×      0.90–0.99   141,267 B         0 B
+  base A/A            1.83 ms    1.93 ms     4.6%    1.01×      0.96–1.04   136,819 B         0 B
+  base: two modes, 29 rounds near 1.89 ms and 7 near 2.46 ms
+
+Head against base in 3 processes: each variant's ratio of head's time to base's in each, by the statistic that its pair leads with in the first, the median of the 3 ratios, and their range. Processes 1 and 3 loaded base first, and 2 head first.
+
+from() of 16 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  reused block       1.00×   0.97×   0.94×    0.97×      0.94–1.00
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 2
+
+from() of 1024 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  reused block       0.74×   0.74×   0.73×    0.74×      0.73–0.74
+  reused block: round by round, head faster, beyond the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 3
+
+from() of 65536 elements, free(): 3 processes, by the median round
+                         1       2       3   median          range
+  reused block       0.67×   0.67×   0.67×    0.67×      0.67–0.67
+  reused block: head faster, beyond the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 3
+
+from() of 1048576 elements, free(): 3 processes, by the median round
+                         1       2       3   median          range
+  reused block       0.68×   0.68×   0.68×    0.68×      0.68–0.68
+  reused block: head faster, beyond the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 3
+
+from() of 8,192 elements, 256 kept, on a fresh instance: 3 processes, by the median round
+                         1       2       3   median          range
+  fresh pages        0.96×   0.96×   0.94×    0.96×      0.94–0.96
+  fresh pages: within the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 1
+
+f64() as a control, on the same two builds, in a separate run of 3 processes: its path gained only the constructor's branch and the throw in a function of its own.
+
+f64(16), free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  reused block       1.02×   1.02×   1.03×    1.02×      1.02–1.03
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 3, and its interval showed a difference in none
+
+f64(1024), free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  reused block       1.00×   1.01×   1.00×    1.00×      1.00–1.01
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 2 and below in 1, and its interval showed a difference in none

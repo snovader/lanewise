@@ -27,8 +27,8 @@
   "scripts": {
     "bench": "node --no-strip-types --import @snovader/node-hooks/register benchmarks/expressions.ts",
     "bench:width": "node --no-strip-types --import @snovader/node-hooks/register benchmarks/vector-width.ts",
-    "build": "rolldown -c && sh scripts/build.sh && tsc -p tsconfig.dist.json",
-    "build:wasm": "sh scripts/build.sh",
+    "build": "rolldown -c && yarn build:wasm && tsc -p tsconfig.dist.json",
+    "build:wasm": "node scripts/build-wasm.ts",
     "format:check": "oxfmt --check",
     "format:write": "oxfmt",
     "lint:check": "oxlint",

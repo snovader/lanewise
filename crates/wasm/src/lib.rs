@@ -4,6 +4,10 @@
 //!
 //! Status codes: 0 is success, anything else a `VmError` discriminant.
 
+// Without simd128, std::simd lowers to scalar code, which runs, only slower
+#[cfg(all(target_arch = "wasm32", not(target_feature = "simd128")))]
+compile_error!("build for wasm32 with simd128, which .cargo/config.toml turns on unless RUSTFLAGS is set");
+
 use std::alloc::{Layout, alloc_zeroed, dealloc as std_dealloc};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU32, Ordering};

@@ -1,0 +1,5 @@
+# simd128 for every WebAssembly build, which `cargo build` and `cargo clippy`
+# read from here. A RUSTFLAGS variable replaces these flags, and the wasm crate
+# then refuses to compile, rather than lowering std::simd to scalar code.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

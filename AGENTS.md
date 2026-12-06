@@ -198,10 +198,10 @@ them: the author does.
 - Name TypeScript files in kebab-case, as `vector-width.ts`. oxlint checks the
   files' names.
 - `yarn build` bundles `source/index.ts` into `dist/index.js` with rolldown,
-  writes `dist/portable_simd.wasm` with `scripts/build.sh`, and the declarations
-  with `tsc -p tsconfig.dist.json`. `yarn build:wasm` rebuilds only the WASM
-  module. `PortableSimd.load()` reads the module beside the bundle by default,
-  and the tests and benchmarks need it.
+  writes `dist/portable_simd.wasm` with `scripts/build-wasm.ts`, and the
+  declarations with `tsc -p tsconfig.dist.json`. `yarn build:wasm` rebuilds only
+  the WASM module. `PortableSimd.load()` reads the module beside the bundle by
+  default, and the tests and benchmarks need it.
 - The package's `exports` name the TypeScript source, which Node doesn't strip
   in `node_modules`, so the published package's `publishConfig` names the bundle
   and its declarations. The `portable-simd-dist` condition resolves the package
@@ -248,10 +248,14 @@ them: the author does.
   `yarn build` or `yarn build:wasm` first after changing Rust. Run
   `yarn test:dist` after changing the build or the package's exports.
 - For Rust, run `cargo fmt --all -- --check`,
-  `cargo clippy -p portable-simd-core --all-targets --target aarch64-apple-darwin -- -D warnings`,
-  and, for the WebAssembly crate,
-  `RUSTFLAGS="-C target-feature=+simd128" cargo clippy -p portable-simd-wasm --target wasm32-unknown-unknown -- -D warnings`.
-  Use the host's own target triple in place of `aarch64-apple-darwin`.
+  `cargo clippy -p portable-simd-core --all-targets -- -D warnings`, and, for
+  the WebAssembly crate,
+  `cargo clippy -p portable-simd-wasm --target wasm32-unknown-unknown -- -D warnings`.
+  `.cargo/config.toml` turns on simd128 for wasm32, unless `RUSTFLAGS` is set,
+  even to nothing: the wasm crate then refuses to compile.
+- CI runs these checks: `.github/workflows/ci.yml` runs the Node checks, the
+  Rust checks, and the tests on Ubuntu, macOS and Windows, on Node 24 and 26.
+  Its `Checks` job passes when every other job passed.
 - `yarn bench` and `yarn bench:width` run the benchmarks, with benk's options
   after them, such as `--sample-ms 5` or `--filter`.
 - `yarn typecheck` checks the types with `tsrs --fast`, a Rust port of

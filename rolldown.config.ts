@@ -4,7 +4,7 @@ import { defineConfig } from 'rolldown';
 /**
  * Bundles the package's entry point into `dist/index.js`, as it's published.
  * The package has no dependencies, so the bundle imports only Node's
- * `node:fs/promises`, to read the WASM module from a file. `scripts/build.sh`
+ * `node:fs/promises`, to read the WASM module from a file. `scripts/build-wasm.ts`
  * writes the module beside it, and tsc the declarations, with
  * `tsconfig.dist.json`.
  */

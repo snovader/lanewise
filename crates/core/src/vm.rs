@@ -228,6 +228,15 @@ impl Program {
 
     /// Runs the blocks with vectors `V`, and with `family` for the
     /// instructions of `T`'s family.
+    ///
+    /// A function of its own for each element type and width, rather than
+    /// inlined into the caller, as V8 compiles a WebAssembly function lazily,
+    /// and whole, on its first call. Inlined, all six were part of `vm_run`,
+    /// which a program's first run compiled whole, for any element type: it
+    /// took 1.7 ms on an Apple M2 Pro, and 0.33 ms with them apart, as
+    /// `results/cold-start.txt` records. Apart, a first run compiles only
+    /// its own, at the cost of a call.
+    #[inline(never)]
     unsafe fn run_with<T: Element, V: Vector<T>>(
         &self,
         args: &[*mut T],

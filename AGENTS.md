@@ -125,6 +125,17 @@ them: the author does.
   `wasm32-unknown-unknown` with `simd128`. `crates/wasm` exports `extern "C"`
   functions over linear-memory offsets, without wasm-bindgen, and keeps no logic
   of its own beyond the scratch buffers.
+- V8 compiles a WebAssembly function lazily, and whole, on its first call, so
+  what's inlined into an export is compiled on its first call even if the call
+  doesn't run it. `Program::run_with` is `#[inline(never)]`, one function per
+  element type and width, for that: `results/cold-start.txt` has a first run
+  before and after. Splitting the kernels' loops out too made first calls faster
+  still but steady calls slower, by the figures in pull request 6's description,
+  whose runs aren't in `results/`. Check a change of what's inlined on both
+  counts, each with both builds. `yarn bench:cold-start` takes each build's
+  module with `--wasm`. For the steady calls, benk's `compareBuilds()` times
+  both builds in one process, as `results/vm-split-calls.txt` describes: this
+  repository has no script for it yet.
 - Each `unsafe` block has a `SAFETY` comment that says which invariant makes it
   sound.
 - For element-wise operations, wide vectors (8 v128 per loop iteration) are
@@ -149,12 +160,12 @@ them: the author does.
   passing it on, or a loop's variable index, allocates it on every call. Check a
   change with the heap column of `yarn bench:overhead`, and with
   `--trace-turbo-inlining`.
-- Benchmarks run on benk, which interleaves and rotates the variants and adds an
-  A/A copy. Each JS loop is a `compiledCopy()`, with type feedback of its own,
-  and takes its arrays as parameters. Each variant takes its inputs in turn with
-  `inTurn()`, so that V8 doesn't compile a call for one constant array. Check
-  that every variant computes the same result before it's timed, as the
-  benchmarks do.
+- Benchmarks run on benk, but for `benchmarks/cold-start.ts`. benk interleaves
+  and rotates the variants and adds an A/A copy. Each JS loop is a
+  `compiledCopy()`, with type feedback of its own, and takes its arrays as
+  parameters. Each variant takes its inputs in turn with `inTurn()`, so that V8
+  doesn't compile a call for one constant array. Check that every variant
+  computes the same result before it's timed, as the benchmarks do.
 - A variant's `run` is compiled for its group, by `operandsCall()` and
   `pairCall()` of `benchmarks/inputs.ts`. Closures of one function share their
   call sites' feedback, so groups that call a different function from the same
@@ -288,6 +299,8 @@ them: the author does.
   environment with npm's trusted publishing.
 - `yarn bench`, `yarn bench:overhead` and `yarn bench:width` run the benchmarks,
   with benk's options after them, such as `--sample-ms 5` or `--filter`.
+  `yarn bench:cold-start` isn't on benk, whose warm rounds can't time a first
+  call: it runs fresh processes, and takes only `--runs` and `--wasm`.
 - `yarn typecheck` checks the types with `tsrs --fast`, a Rust port of
   TypeScript 7 in beta, and oxlint runs its type-aware rules through tsrs's
   `tsrs-lint`.

@@ -9,7 +9,7 @@ export default defineConfig({
     rules: {
         // The tests and benchmarks import the library by the name that
         // package.json's `exports` give it, `portable-simd`, rather than by
-        // `../src/index.ts`
+        // `../source/index.ts`
         'import/no-relative-parent-imports': 'error'
     }
 });

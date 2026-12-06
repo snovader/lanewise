@@ -85,7 +85,7 @@ The default is 32 KiB.
   and `Simd<f32, 4>`) and are tested natively.
 - `crates/wasm` holds the `extern "C"` exports over linear-memory offsets. It
   doesn't use wasm-bindgen.
-- `src/` is the TypeScript API, which Node runs directly. `expr.ts` builds a
+- `source/` is the TypeScript API, which Node runs directly. `expr.ts` builds a
   hash-consed DAG. `compiler.ts` fuses instructions, orders operands to need
   fewer temporaries (Sethi–Ullman) and allocates registers with temporaries
   released at their last use.
@@ -98,13 +98,15 @@ The default is 32 KiB.
 ## Commands
 
 The build needs the nightly toolchain in `rust-toolchain.toml` (rustup installs
-it). The library runs on Node 23.6 or newer, and the development tools need
+it). The library runs on Node 24 or newer, and the development tools need
 Node 26.
 
 ```sh
 yarn install
-yarn build         # dist/portable_simd.wasm
+yarn build         # dist/: the bundle, its declarations and portable_simd.wasm
+yarn build:wasm    # dist/portable_simd.wasm only
 yarn test          # Rust unit tests, then hypotes' tests against a scalar reference
+yarn test:dist     # yarn build, then the tests against the bundle
 yarn typecheck     # tsrs
 yarn lint:check    # oxlint, with type-aware rules through tsrs-lint
 yarn format:check  # oxfmt

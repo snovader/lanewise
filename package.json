@@ -5,24 +5,37 @@
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "portable-simd-dist": "./dist/index.js",
+      "default": "./source/index.ts"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
   },
   "files": [
-    "src",
-    "dist/portable_simd.wasm"
+    "dist"
   ],
   "engines": {
-    "node": ">=23.6"
+    "node": ">=24"
   },
   "scripts": {
     "bench": "node --no-strip-types --import @snovader/node-hooks/register benchmarks/expressions.ts",
     "bench:width": "node --no-strip-types --import @snovader/node-hooks/register benchmarks/vector-width.ts",
-    "build": "sh scripts/build.sh",
+    "build": "rolldown -c && sh scripts/build.sh && tsc -p tsconfig.dist.json",
+    "build:wasm": "sh scripts/build.sh",
     "format:check": "oxfmt --check",
     "format:write": "oxfmt",
     "lint:check": "oxlint",
     "lint:write": "oxlint --fix",
+    "prepack": "node scripts/require-yarn.ts && yarn build",
     "test": "cargo test -p portable-simd-core && node --no-strip-types --import @snovader/node-hooks/register --enable-source-maps --test 'test/**/*.test.ts'",
+    "test:dist": "yarn build && NODE_OPTIONS=--conditions=portable-simd-dist yarn test",
     "test:watch": "node --no-strip-types --import @snovader/node-hooks/register --enable-source-maps --test --watch 'test/**/*.test.ts'",
     "typecheck": "tsrs -p . --fast"
   },
@@ -36,6 +49,7 @@
     "hypotes": "^0.3.1",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
+    "rolldown": "^1.3.4",
     "tsrs": "^7.1.0-beta",
     "typescript": "^7.0.2"
   },

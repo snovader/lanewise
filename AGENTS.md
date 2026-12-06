@@ -76,7 +76,7 @@ them: the author does.
   are whole wide vectors, so a sum depends only on the length and the element
   type. Keep it so: a sum that changes with the wide limit or the block size is
   a bug, which `test/reductions.test.ts` checks.
-- The bytecode's format and opcodes are shared by `src/opcodes.ts` and
+- The bytecode's format and opcodes are shared by `source/opcodes.ts` and
   `crates/core/src/vm.rs`, as are the status codes and their messages. Change
   them together, and bump `VERSION` and `VM_VERSION` with a change of format.
 - `vm_compile` validates a program once: every register and accumulator, and
@@ -197,11 +197,18 @@ them: the author does.
   detaches an ArrayBuffer in Node 26.
 - Name TypeScript files in kebab-case, as `vector-width.ts`. oxlint checks the
   files' names.
-- `yarn build` writes `dist/portable_simd.wasm`, which `PortableSimd.load()`
-  reads by default and the tests and benchmarks need.
+- `yarn build` bundles `source/index.ts` into `dist/index.js` with rolldown,
+  writes `dist/portable_simd.wasm` with `scripts/build.sh`, and the declarations
+  with `tsc -p tsconfig.dist.json`. `yarn build:wasm` rebuilds only the WASM
+  module. `PortableSimd.load()` reads the module beside the bundle by default,
+  and the tests and benchmarks need it.
 - The package's `exports` name the TypeScript source, which Node doesn't strip
-  in `node_modules`. It isn't published: publishing needs a bundle and
-  declarations, as hypotes' and benk's `publishConfig` name.
+  in `node_modules`, so the published package's `publishConfig` names the bundle
+  and its declarations. The `portable-simd-dist` condition resolves the package
+  to the bundle in this repository too: `yarn test:dist` builds it and runs the
+  tests against it.
+- Pack and publish with Yarn, whose `publishConfig` replaces the `exports`:
+  `prepack` builds the package and refuses npm.
 - The library has no runtime dependencies. Adding one needs strong
   justification.
 
@@ -238,7 +245,8 @@ them: the author does.
 - Run the checks from the repository's root: `yarn format:check`,
   `yarn lint:check`, `yarn typecheck`, and `yarn test`, which runs
   `cargo test -p portable-simd-core` and then the hypotes tests. Rebuild with
-  `yarn build` first after changing Rust.
+  `yarn build` or `yarn build:wasm` first after changing Rust. Run
+  `yarn test:dist` after changing the build or the package's exports.
 - For Rust, run `cargo fmt --all -- --check`,
   `cargo clippy -p portable-simd-core --all-targets --target aarch64-apple-darwin -- -D warnings`,
   and, for the WebAssembly crate,

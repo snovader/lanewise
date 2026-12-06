@@ -21,7 +21,7 @@ export {
 } from './program.ts';
 
 export interface LoadOptions {
-    /** The WASM module; defaults to dist/portable_simd.wasm next to src/. */
+    /** The WASM module; defaults to dist/portable_simd.wasm next to source/. */
     wasm?: WasmSource;
 }
 

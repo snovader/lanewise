@@ -52,6 +52,8 @@ type Ternary = (
 /** Where to load the WASM module from: bytes, a compiled module, or a URL. */
 export type WasmSource = BufferSource | WebAssembly.Module | URL | string;
 
+// The module that `yarn build` writes, beside the bundle: the same file from
+// `source/heap.ts`, in this repository, and from the published `dist/index.js`
 const DEFAULT_WASM = new URL('../dist/portable_simd.wasm', import.meta.url);
 
 /** Arrays and buffers are aligned for v128 loads. */

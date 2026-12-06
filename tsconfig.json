@@ -4,5 +4,11 @@
         // The types of WebAssembly, which @types/node leaves to this library
         "lib": ["ESNext", "WebWorker"]
     },
-    "include": ["src", "test", "benchmarks", "*.config.ts"]
+    "include": [
+        "source",
+        "test",
+        "benchmarks",
+        "scripts",
+        "*.config.ts"
+    ]
 }

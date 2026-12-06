@@ -1,6 +1,6 @@
 // fast-check arbitraries of expressions and of the arrays that they run on.
 import { fc } from 'hypotes/fast-check';
-import type { DType } from 'portable-simd';
+import type { DType } from 'lanewise';
 import { WIDE_LIMITS } from './instance.ts';
 import type { Arith } from './reference.ts';
 

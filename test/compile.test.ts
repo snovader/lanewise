@@ -1,6 +1,6 @@
 import { afterEach, describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import type { DType, Expr, SimdArray } from 'portable-simd';
+import type { DType, Expr, SimdArray } from 'lanewise';
 import { block, build, expressionCase, floatType, wideLimit } from './arbitraries.ts';
 import { expectSameElements } from './expectations.ts';
 import { simd, DEFAULT_WIDE_LIMIT } from './instance.ts';

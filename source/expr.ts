@@ -1,4 +1,4 @@
-// Expression graphs built by `PortableSimd.compile` callbacks.
+// Expression graphs built by `Lanewise.compile` callbacks.
 
 import type { DType } from './array.ts';
 import { checkOperation } from './opcodes.ts';

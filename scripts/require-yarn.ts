@@ -10,7 +10,7 @@ const userAgent = process.env.npm_config_user_agent ?? '';
 
 if (!userAgent.startsWith('yarn/')) {
     console.error(
-        'Pack and publish portable-simd with Yarn, as `yarn pack` or ' +
+        'Pack and publish lanewise with Yarn, as `yarn pack` or ' +
             '`yarn npm publish`, which replace the exports of package.json ' +
             "with those of its publishConfig. npm keeps the source's " +
             'exports, which the package leaves out.'

@@ -1,6 +1,6 @@
 // The WASM instance and its linear memory.
 
-/** The exports of dist/portable_simd.wasm; pointers are byte offsets. */
+/** The exports of dist/lanewise.wasm; pointers are byte offsets. */
 export interface Exports {
     memory: WebAssembly.Memory;
     alloc(size: number, align: number): number;
@@ -69,7 +69,7 @@ export type WasmSource = BufferSource | WebAssembly.Module | URL | string;
 
 // The module that `yarn build` writes, beside the bundle: the same file from
 // `source/heap.ts`, in this repository, and from the published `dist/index.js`
-const DEFAULT_WASM = new URL('../dist/portable_simd.wasm', import.meta.url);
+const DEFAULT_WASM = new URL('../dist/lanewise.wasm', import.meta.url);
 
 /** Arrays and buffers are aligned for v128 loads. */
 export const ALIGN = 16;

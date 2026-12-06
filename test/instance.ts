@@ -1,8 +1,8 @@
 // The instance that a test file's tests share. node:test runs each test file
 // in a process of its own, so each file loads the module once.
-import { PortableSimd } from 'portable-simd';
+import { Lanewise } from 'lanewise';
 
-export const simd = await PortableSimd.load();
+export const simd = await Lanewise.load();
 
 /** The default of `setWideLimitBytes()`, which tests that change it restore */
 export const DEFAULT_WIDE_LIMIT = 32 * 1024;

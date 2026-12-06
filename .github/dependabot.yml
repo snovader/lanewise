@@ -1,0 +1,26 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directories:
+      - "/.github/actions/*"
+      - "/.github/workflows"
+    schedule:
+      interval: "daily"
+
+  # The crates have no dependencies outside the workspace, so there's no
+  # "cargo" entry
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    groups:
+      # oxfmt is released with oxlint, and tsrs, which runs oxlint's
+      # type-aware rules, comes from oxc's maintainers
+      # @snovader/oxc-config names oxfmt's, oxlint's and tsrs' versions as
+      # peers
+      "oxc":
+        patterns:
+          - "oxfmt"
+          - "oxlint"
+          - "tsrs"
+          - "@snovader/*"

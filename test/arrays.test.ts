@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'hypotes';
-import { PortableSimd, type Exports, type Expr, type SimdArray } from 'portable-simd';
+import { Lanewise, type Exports, type Expr, type SimdArray } from 'lanewise';
 import { simd } from './instance.ts';
 
 describe('arrays', () => {
@@ -127,12 +127,12 @@ describe('errors', () => {
     });
 
     it('rejects arrays of another instance', async () => {
-        const other = await PortableSimd.load();
+        const other = await Lanewise.load();
         using foreign = other.from([1, 2, 3, 4]);
         using a = simd.from([10, 20, 30, 40]);
         using program = simd.compile((x, y) => x.add(y));
         using sum = simd.compile(x => x.sum());
-        const error = new TypeError('an array of another PortableSimd instance');
+        const error = new TypeError('an array of another Lanewise instance');
 
         expect(() => simd.add(a, a, foreign)).toThrow(error);
         expect(() => simd.neg(foreign, a)).toThrow(error);
@@ -160,14 +160,14 @@ describe('errors', () => {
     });
 
     it('drops a compiled program whose buffer cannot be allocated', async () => {
-        const bytes = await readFile(new URL('../dist/portable_simd.wasm', import.meta.url));
+        const bytes = await readFile(new URL('../dist/lanewise.wasm', import.meta.url));
         const { instance } = await WebAssembly.instantiate(bytes);
         const exports = instance.exports as unknown as Exports;
         const compiled: number[] = [];
         const dropped: number[] = [];
         let allocs = 0;
         let failAt = 0;
-        const failing = new PortableSimd({
+        const failing = new Lanewise({
             ...exports,
             // compile() allocates the bytecode, then the program's buffer
             alloc: (size, align) => (++allocs === failAt ? 0 : exports.alloc(size, align)),

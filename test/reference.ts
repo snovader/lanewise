@@ -1,6 +1,6 @@
 // A scalar implementation of the operations that expressions have, which the
 // tests take as the reference: JS's own operations on numbers.
-import type { DType } from 'portable-simd';
+import type { DType } from 'lanewise';
 
 /** The operations of `Expr`, which `ScalarExpr` has too */
 export interface Arith<T> {

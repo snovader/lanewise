@@ -3,12 +3,12 @@
 version = 4
 
 [[package]]
-name = "portable-simd-core"
+name = "lanewise-core"
 version = "0.1.0"
 
 [[package]]
-name = "portable-simd-wasm"
+name = "lanewise-wasm"
 version = "0.1.0"
 dependencies = [
- "portable-simd-core",
+ "lanewise-core",
 ]

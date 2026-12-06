@@ -11,5 +11,5 @@ export default defineConfig({
         '**/package.json'
     ],
     // This package by the name that it exports, after other packages
-    sortImports: { ...oxfmt.sortImports, internalPattern: ['portable-simd'] }
+    sortImports: { ...oxfmt.sortImports, internalPattern: ['lanewise'] }
 });

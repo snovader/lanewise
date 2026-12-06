@@ -3,7 +3,7 @@
 //
 // Run: yarn bench, with benk's options after it, such as --sample-ms 5.
 import { bench, compiledCopy, inTurn, type Group, type Variant } from 'benk';
-import { PortableSimd, type SimdArray } from 'portable-simd';
+import { Lanewise, type SimdArray } from 'lanewise';
 import {
     checkSame,
     freeSets,
@@ -17,7 +17,7 @@ const LENGTHS = [16, 256, 4096, 65_536, 1_048_576];
 
 type F64 = SimdArray<'f64'>;
 
-const simd = await PortableSimd.load();
+const simd = await Lanewise.load();
 
 // The JS loops take their arrays as parameters, as a caller's code does.
 // Each variant runs a compiledCopy() of its loop, whose type feedback no

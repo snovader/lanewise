@@ -9,6 +9,9 @@ on:
     branches:
       - main
 
+  # The release workflow runs the same checks before it publishes
+  workflow_call:
+
 # Read-only, unless a job asks for more
 permissions:
   contents: read
@@ -55,10 +58,10 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run lint check
-        run: cargo clippy -p portable-simd-core --all-targets -- -D warnings
+        run: cargo clippy -p lanewise-core --all-targets -- -D warnings
 
       - name: Run lint check on the WebAssembly crate
-        run: cargo clippy -p portable-simd-wasm --target wasm32-unknown-unknown -- -D warnings
+        run: cargo clippy -p lanewise-wasm --target wasm32-unknown-unknown -- -D warnings
 
   test:
     name: Test (${{ matrix.os }}, Node ${{ matrix.node_version }})
@@ -90,7 +93,7 @@ jobs:
         with:
           node-version: ${{ matrix.node_version }}
 
-      # The tests load dist/portable_simd.wasm
+      # The tests load dist/lanewise.wasm
       - name: Build WebAssembly module
         run: yarn build:wasm
 

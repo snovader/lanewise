@@ -1,4 +1,4 @@
-// portable-simd: array expressions on Rust std::simd kernels in WebAssembly.
+// lanewise: array expressions on Rust std::simd kernels in WebAssembly.
 
 import { SimdArray, type DType } from './array.ts';
 import { compileGraph } from './compiler.ts';
@@ -27,7 +27,7 @@ export {
 } from './program.ts';
 
 export interface LoadOptions {
-    /** The WASM module; defaults to dist/portable_simd.wasm next to source/. */
+    /** The WASM module; defaults to dist/lanewise.wasm next to source/. */
     wasm?: WasmSource;
 }
 
@@ -70,18 +70,18 @@ type ProgramFor<R, D extends DType> = R extends Reduction
  * One WASM instance with its own linear memory. Arrays and programs belong
  * to the instance that created them.
  */
-export class PortableSimd {
+export class Lanewise {
     readonly #heap: Heap;
     readonly #kernels: Record<DType, Kernels>;
 
-    /** @internal Use `PortableSimd.load()`. */
+    /** @internal Use `Lanewise.load()`. */
     constructor(exports: Exports) {
         this.#heap = new Heap(exports);
         this.#kernels = kernelsOf(exports);
     }
 
-    static async load(options: LoadOptions = {}): Promise<PortableSimd> {
-        return new PortableSimd(await instantiate(options.wasm));
+    static async load(options: LoadOptions = {}): Promise<Lanewise> {
+        return new Lanewise(await instantiate(options.wasm));
     }
 
     /** A zero-filled `f64` array in linear memory. */

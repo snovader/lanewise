@@ -1,4 +1,4 @@
-# portable-simd
+# lanewise
 
 Array expressions for Node, evaluated by Rust `std::simd` kernels compiled to
 WebAssembly (simd128). Arrays live in WASM linear memory, so kernels read and
@@ -7,9 +7,9 @@ small vector VM. The VM runs it block by block over the arrays and fuses
 multiplies into adds, subtracts and sums.
 
 ```ts
-import { PortableSimd } from 'portable-simd';
+import { Lanewise } from 'lanewise';
 
-const simd = await PortableSimd.load();
+const simd = await Lanewise.load();
 
 const a = simd.from([1, 2, 3, 4]);
 const b = simd.from([5, 6, 7, 8]);
@@ -62,7 +62,7 @@ alpha.run(simd.i32(2), pixels); // wraps like (Math.imul(p >>> 24, 3) + 1) | 0
 
 ## API
 
-`PortableSimd.load({ wasm? })` instantiates the module. `wasm` is the module's
+`Lanewise.load({ wasm? })` instantiates the module. `wasm` is the module's
 bytes, a `WebAssembly.Module`, a `URL`, or a string. A string is an absolute
 URL, such as `file:///…` or `https://…`, or else a file path, which resolves
 against the working directory. Each instance has its own linear memory, and
@@ -152,8 +152,8 @@ Node 26.
 
 ```sh
 yarn install
-yarn build         # dist/: the bundle, its declarations and portable_simd.wasm
-yarn build:wasm    # dist/portable_simd.wasm only
+yarn build         # dist/: the bundle, its declarations and lanewise.wasm
+yarn build:wasm    # dist/lanewise.wasm only
 yarn test          # Rust unit tests, then hypotes' tests against a scalar reference
 yarn test:dist     # yarn build, then the tests against the bundle
 yarn typecheck     # tsrs

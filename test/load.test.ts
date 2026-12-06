@@ -1,13 +1,13 @@
 import { relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'hypotes';
-import { PortableSimd, type WasmSource } from 'portable-simd';
+import { Lanewise, type WasmSource } from 'lanewise';
 
 /** The module that `yarn build` writes */
-const MODULE = new URL('../dist/portable_simd.wasm', import.meta.url);
+const MODULE = new URL('../dist/lanewise.wasm', import.meta.url);
 
 async function sumWith(wasm: WasmSource): Promise<number> {
-    const simd = await PortableSimd.load({ wasm });
+    const simd = await Lanewise.load({ wasm });
     using a = simd.from([1, 2, 3]);
     return simd.sum(a);
 }

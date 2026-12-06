@@ -928,6 +928,25 @@ __metadata:
   languageName: node
   linkType: hard
 
+"lanewise@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "lanewise@workspace:."
+  dependencies:
+    "@snovader/node-hooks": "npm:^0.3.0"
+    "@snovader/oxc-config": "npm:^0.5.0"
+    "@snovader/tsconfig": "npm:^0.1.0"
+    "@types/node": "npm:^26.6.11"
+    benk: "github:snovader/benk#commit=44e3c51013b80e3bf149efcc7e5b600288e30448"
+    fast-check: "npm:^4.11.0"
+    hypotes: "npm:^0.3.1"
+    oxfmt: "npm:^0.81.0"
+    oxlint: "npm:^1.96.0"
+    rolldown: "npm:^1.3.4"
+    tsrs: "npm:^7.1.0-beta"
+    typescript: "npm:^7.0.2"
+  languageName: unknown
+  linkType: soft
+
 "oxc-transform@npm:^0.161.0":
   version: 0.161.0
   resolution: "oxc-transform@npm:0.161.0"
@@ -1149,25 +1168,6 @@ __metadata:
   checksum: 10c0/6eee25a767c4165aa86d98f7a8efea55712b5daaa5f8723b6c8aeedbc39176cad612c86ecd28ab4a3b5437fa1d55f69b68918d166e277a93f2d457477cbcae4a
   languageName: node
   linkType: hard
-
-"portable-simd@workspace:.":
-  version: 0.0.0-use.local
-  resolution: "portable-simd@workspace:."
-  dependencies:
-    "@snovader/node-hooks": "npm:^0.3.0"
-    "@snovader/oxc-config": "npm:^0.5.0"
-    "@snovader/tsconfig": "npm:^0.1.0"
-    "@types/node": "npm:^26.6.11"
-    benk: "github:snovader/benk#commit=44e3c51013b80e3bf149efcc7e5b600288e30448"
-    fast-check: "npm:^4.11.0"
-    hypotes: "npm:^0.3.1"
-    oxfmt: "npm:^0.81.0"
-    oxlint: "npm:^1.96.0"
-    rolldown: "npm:^1.3.4"
-    tsrs: "npm:^7.1.0-beta"
-    typescript: "npm:^7.0.2"
-  languageName: unknown
-  linkType: soft
 
 "pure-rand@npm:^8.0.0":
   version: 8.4.2

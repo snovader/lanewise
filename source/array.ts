@@ -46,6 +46,18 @@ export class SimdArray<D extends DType = DType> {
         return this.#live().ptr;
     }
 
+    /**
+     * @internal The byte offset in `heap`'s memory. Throws for an array of
+     * another instance, whose offset is in another memory, and once freed.
+     */
+    pointerIn(heap: Heap): number {
+        const allocation = this.#live();
+        if (allocation.heap !== heap) {
+            throw new TypeError('an array of another PortableSimd instance');
+        }
+        return allocation.ptr;
+    }
+
     get freed(): boolean {
         return this.#allocation === null;
     }

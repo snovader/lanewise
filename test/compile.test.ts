@@ -75,6 +75,40 @@ describe('compiled expressions', () => {
         expect(copy.listing).toStrictEqual(['out = mov in0']);
         expectSameElements(out.view(), [1, -0, Number.NaN]);
     });
+
+    it('compiles a chain of 20,000 operations, which needs one temporary', () => {
+        const chain = <T extends { mul(y: number): T; add(y: number): T }>(x: T): T => {
+            let e = x;
+            for (let i = 0; i < 10_000; i++) {
+                e = e.mul(0.5).add(1);
+            }
+            return e;
+        };
+        using a = simd.from([0, -0, 3, -1e300, Number.NaN, Number.POSITIVE_INFINITY]);
+        using out = simd.f64(a.length);
+        using program = simd.compile(chain);
+        using sum = simd.compile(x => chain(x).sum());
+
+        program.run(out, a);
+
+        expect(program.listing).toHaveLength(10_000);
+        expect(program.listing.at(0)).toBe('t0 = muladd in0, 0.5, 1');
+        expect(program.listing.at(-2)).toBe('t0 = muladd t0, 0.5, 1');
+        expect(program.listing.at(-1)).toBe('out = muladd t0, 0.5, 1');
+        expectSameElements(
+            out.view(),
+            evaluate('f64', [a.view()], ([x]) => chain(x))
+        );
+        expect(sum.run(out)).toBe(simd.sum(out));
+    });
+
+    it('rejects a block size that is not an integer from 0 to 65,536', () => {
+        for (const size of [-1, 1.5, Number.NaN, 2 ** 16 + 1, Number.POSITIVE_INFINITY]) {
+            expect(() => simd.compile(x => x.neg(), { block: size })).toThrow(
+                new RangeError(`invalid block size ${size}`)
+            );
+        }
+    });
 });
 
 describe('fusion and scheduling', () => {

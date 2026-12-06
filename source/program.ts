@@ -18,7 +18,8 @@ const registry = new FinalizationRegistry<Resources>(release);
 
 export interface ProgramOptions {
     /**
-     * Elements per block. Default 0 picks one that keeps the scratch blocks
+     * Elements per block, an integer from 0 to 65,536, which the VM rounds up
+     * to whole wide vectors. Default 0 picks one that keeps the scratch blocks
      * for constants and temporaries within 32 KiB.
      */
     block?: number;
@@ -88,10 +89,10 @@ abstract class CompiledProgram<D extends DType> {
         const words = heap.u32();
         const first = buffer >>> 2;
         for (let i = 0; i < inputs.length; i++) {
-            words[first + i] = this.#pointerOf(inputs[i], len);
+            words[first + i] = this.#pointerOf(heap, inputs[i], len);
         }
         if (out !== null) {
-            words[first + inputs.length] = this.#pointerOf(out, len);
+            words[first + inputs.length] = this.#pointerOf(heap, out, len);
         }
 
         const accs = buffer + accumulatorOffset(this.#nArgs);
@@ -114,7 +115,7 @@ abstract class CompiledProgram<D extends DType> {
         return this.#nAccs > 0 ? heap.f64()[accs >>> 3] : Number.NaN;
     }
 
-    #pointerOf(array: SimdArray<D>, len: number): number {
+    #pointerOf(heap: Heap, array: SimdArray<D>, len: number): number {
         if (array.dtype !== this.dtype) {
             throw new TypeError(
                 `a ${array.dtype} array passed to a ${this.dtype} program`
@@ -123,7 +124,7 @@ abstract class CompiledProgram<D extends DType> {
         if (array.length !== len) {
             throw new RangeError(`length mismatch: ${len} and ${array.length}`);
         }
-        return array.pointer;
+        return array.pointerIn(heap);
     }
 }
 
@@ -165,7 +166,12 @@ function createResources(heap: Heap, bytecode: Bytecode): Resources {
     }
 
     const bytes = accumulatorOffset(bytecode.nArgs) + 8 * bytecode.nAccs;
-    return { heap, handle, buffer: heap.alloc(bytes), bytes };
+    try {
+        return { heap, handle, buffer: heap.alloc(bytes), bytes };
+    } catch (error) {
+        heap.exports.vm_drop(handle);
+        throw error;
+    }
 }
 
 function release({ heap, handle, buffer, bytes }: Resources): void {

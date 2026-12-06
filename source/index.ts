@@ -4,7 +4,7 @@ import { SimdArray, type DType } from './array.ts';
 import { compileGraph } from './compiler.ts';
 import { Expr, Graph, Reduction } from './expr.ts';
 import { instantiate, Heap, type Exports, type WasmSource } from './heap.ts';
-import { checkStatus, Opcode } from './opcodes.ts';
+import { checkStatus, MAX_BLOCK, Opcode } from './opcodes.ts';
 import {
     ElementwiseProgram,
     ReductionProgram,
@@ -33,6 +33,15 @@ export interface CompileOptions<D extends DType> extends ProgramOptions {
 }
 
 type Build<R extends Expr | Reduction> = (...inputs: Expr[]) => R;
+/**
+ * The element type that `from()` picks: `f32` for a Float32Array, either for
+ * an ArrayLike that may be one, and `f64` otherwise.
+ */
+type DTypeOf<A> = A extends Float32Array
+    ? 'f32'
+    : Float32Array extends A
+      ? DType
+      : 'f64';
 type ProgramFor<R, D extends DType> = R extends Reduction
     ? ReductionProgram<D>
     : ElementwiseProgram<D>;
@@ -67,12 +76,11 @@ export class PortableSimd {
      * Copies `values` into a new array; the element type defaults to `f32`
      * for a Float32Array and `f64` otherwise.
      */
-    from<D extends DType = 'f64'>(
-        values: ArrayLike<number>,
-        dtype?: D
-    ): SimdArray<D> {
+    from<D extends DType>(values: ArrayLike<number>, dtype: D): SimdArray<D>;
+    from<A extends ArrayLike<number>>(values: A): SimdArray<DTypeOf<A>>;
+    from(values: ArrayLike<number>, dtype?: DType): SimdArray {
         const type = dtype ?? (values instanceof Float32Array ? 'f32' : 'f64');
-        return new SimdArray(this.#heap, type as D, values.length).set(values);
+        return new SimdArray(this.#heap, type, values.length).set(values);
     }
 
     /**
@@ -95,6 +103,10 @@ export class PortableSimd {
             throw new TypeError(
                 'an expression needs at least one input; pass options.inputs for rest parameters'
             );
+        }
+        const block = options.block ?? 0;
+        if (!Number.isInteger(block) || block < 0 || block > MAX_BLOCK) {
+            throw new RangeError(`invalid block size ${block}`);
         }
 
         const graph = new Graph(dtype);
@@ -206,28 +218,38 @@ export class PortableSimd {
 
     /** The sum of `a`, accumulated per vector lane. */
     sum(a: SimdArray): number {
-        const x = this.#heap.exports;
+        const heap = this.#heap;
+        const x = heap.exports;
         return a.dtype === 'f64'
-            ? x.sum_f64(a.pointer, a.length)
-            : x.sum_f32(a.pointer, a.length);
+            ? x.sum_f64(a.pointerIn(heap), a.length)
+            : x.sum_f32(a.pointerIn(heap), a.length);
     }
 
     /** `sum(a * b)`, accumulated per vector lane, without FMA. */
     dot<D extends DType>(a: SimdArray<D>, b: SimdArray<D>): number {
         const len = sameShape(a, b);
-        const x = this.#heap.exports;
+        const heap = this.#heap;
+        const x = heap.exports;
         return a.dtype === 'f64'
-            ? x.dot_f64(a.pointer, b.pointer, len)
-            : x.dot_f32(a.pointer, b.pointer, len);
+            ? x.dot_f64(a.pointerIn(heap), b.pointerIn(heap), len)
+            : x.dot_f32(a.pointerIn(heap), b.pointerIn(heap), len);
     }
 
     /**
      * Tuning: element-wise operations on arrays up to this many bytes use 8
      * v128 per loop iteration, larger ones 1 (default 32 KiB, measured on an
      * Apple M2 Pro). Sums always use 8. Applies to this instance only.
+     * Fractions round down; 2^32 − 1 and above, `Infinity` included, make
+     * every array wide. Throws a RangeError for a negative number or NaN.
      */
     setWideLimitBytes(bytes: number): void {
-        this.#heap.exports.set_wide_limit_bytes(bytes);
+        if (!(bytes >= 0)) {
+            throw new RangeError(`invalid wide limit ${bytes}`);
+        }
+        // The export takes a wasm32 usize, which JS would wrap modulo 2^32
+        this.#heap.exports.set_wide_limit_bytes(
+            Math.min(Math.floor(bytes), 2 ** 32 - 1)
+        );
     }
 
     #unary<D extends DType>(
@@ -236,11 +258,15 @@ export class PortableSimd {
         a: SimdArray<D>
     ): void {
         const len = sameShape(out, a);
+        const heap = this.#heap;
         const kernel =
             out.dtype === 'f64'
-                ? this.#heap.exports.unary_f64
-                : this.#heap.exports.unary_f32;
-        checkStatus(kernel(op, out.pointer, a.pointer, len), 'kernel failed');
+                ? heap.exports.unary_f64
+                : heap.exports.unary_f32;
+        checkStatus(
+            kernel(op, out.pointerIn(heap), a.pointerIn(heap), len),
+            'kernel failed'
+        );
     }
 
     #binary<D extends DType>(
@@ -250,12 +276,19 @@ export class PortableSimd {
         b: SimdArray<D>
     ): void {
         const len = sameShape(out, a, b);
+        const heap = this.#heap;
         const kernel =
             out.dtype === 'f64'
-                ? this.#heap.exports.binary_f64
-                : this.#heap.exports.binary_f32;
+                ? heap.exports.binary_f64
+                : heap.exports.binary_f32;
         checkStatus(
-            kernel(op, out.pointer, a.pointer, b.pointer, len),
+            kernel(
+                op,
+                out.pointerIn(heap),
+                a.pointerIn(heap),
+                b.pointerIn(heap),
+                len
+            ),
             'kernel failed'
         );
     }
@@ -268,12 +301,20 @@ export class PortableSimd {
         c: SimdArray<D>
     ): void {
         const len = sameShape(out, a, b, c);
+        const heap = this.#heap;
         const kernel =
             out.dtype === 'f64'
-                ? this.#heap.exports.ternary_f64
-                : this.#heap.exports.ternary_f32;
+                ? heap.exports.ternary_f64
+                : heap.exports.ternary_f32;
         checkStatus(
-            kernel(op, out.pointer, a.pointer, b.pointer, c.pointer, len),
+            kernel(
+                op,
+                out.pointerIn(heap),
+                a.pointerIn(heap),
+                b.pointerIn(heap),
+                c.pointerIn(heap),
+                len
+            ),
             'kernel failed'
         );
     }

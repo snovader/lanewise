@@ -1,5 +1,5 @@
-import { afterEach } from 'hypotes';
-import { it } from 'hypotes/fast-check';
+import { afterEach, expect } from 'hypotes';
+import { fc, it } from 'hypotes/fast-check';
 import { dtype, inputArrays, wideLimit } from './arbitraries.ts';
 import { expectSameElements } from './expectations.ts';
 import { simd, DEFAULT_WIDE_LIMIT } from './instance.ts';
@@ -58,3 +58,12 @@ it('min and max follow Math.min and Math.max for zeros and NaN', () => {
     simd.max(out, a, b);
     expectSameElements(out.view(), [0, 0, Number.NaN, Number.NaN, -0]);
 });
+
+it.prop([fc.oneof(fc.integer({ max: -1 }), fc.constant(Number.NaN))])(
+    'a wide limit is never negative or NaN',
+    limit => {
+        expect(() => simd.setWideLimitBytes(limit)).toThrow(
+            new RangeError(`invalid wide limit ${limit}`)
+        );
+    }
+);

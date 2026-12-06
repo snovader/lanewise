@@ -44,14 +44,22 @@ simd.mulAdd(out, a, b, c); // single kernels skip the VM's per-call setup
 
 ## API
 
-`PortableSimd.load({ wasm? })` instantiates the module. Each instance has its
-own linear memory, and arrays and programs belong to the instance that created
-them.
+`PortableSimd.load({ wasm? })` instantiates the module. `wasm` is the module's
+bytes, a `WebAssembly.Module`, a `URL`, or a string. A string is an absolute
+URL, such as `file:///…` or `https://…`, or else a file path, which resolves
+against the working directory. Each instance has its own linear memory, and
+arrays and programs belong to the instance that created them. Passing an array
+to another instance, or to its programs, throws a `TypeError`.
 
 Arrays (`SimdArray<'f64' | 'f32'>`):
 
 - `simd.f64(n)` and `simd.f32(n)` allocate zero-filled arrays.
-  `simd.from(values, dtype?)` copies values in.
+  `simd.from(values, dtype?)` copies values in. Without `dtype`, a
+  `Float32Array` gives an `f32` array, and other values an `f64` array. The
+  result's type says so, and is `SimdArray` for an `ArrayLike` that may be
+  either.
+- A length that isn't a non-negative integer throws a `RangeError`, as does an
+  array that linear memory can't hold. A wasm32 memory holds at most 4 GiB.
 - `view()` returns a typed array over the elements. Get a new view after any
   allocation, because growing the memory detaches old views. `toArray()` copies
   the elements out. `set` and `fill` write elements.
@@ -70,13 +78,18 @@ Expressions (`simd.compile(build, { dtype?, inputs?, block? })`):
 - Equal subexpressions are computed once. `listing` shows the bytecode, for
   example `['out = muladd in0, in1, in2']`.
 - Programs hold WASM resources: `free()` them or use `using`.
+- `block` is the number of elements per block, an integer from 0 to 65,536. The
+  VM rounds it up to whole wide vectors. The default, 0, picks one that keeps
+  the scratch blocks within 32 KiB. Other values throw a `RangeError`. Results,
+  sums included, don't depend on it.
 
 Single kernels: `add`, `sub`, `mul`, `div`, `min`, `max`, `neg`, `abs`, `sqrt`,
 `mulAdd`, `mulSub`, `sum` and `dot`.
 
 `setWideLimitBytes(bytes)` sets the array size up to which element-wise kernels
 process 8 vectors per loop iteration. Larger arrays use 1 vector per iteration.
-The default is 32 KiB.
+The default is 32 KiB. 0 makes every array narrow, and `Infinity` every array
+wide. A negative number or NaN throws a `RangeError`.
 
 ## Design
 

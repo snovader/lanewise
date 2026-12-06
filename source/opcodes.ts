@@ -2,6 +2,8 @@
 
 export const VM_VERSION = 1;
 export const MAX_REGISTERS = 64;
+/** The largest block a program may ask for, in elements; the VM clamps to it. */
+export const MAX_BLOCK = 2 ** 16;
 
 export const Opcode = {
     Mov: 0,

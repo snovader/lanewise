@@ -32,6 +32,10 @@ const INSN_WORDS: usize = 5;
 const AUTO_BLOCK_BYTES: usize = 32 * 1024;
 const MIN_AUTO_BLOCK: usize = 128;
 const MAX_AUTO_BLOCK: usize = 1024;
+/// The largest block, in elements, shared with the TypeScript compiler. Larger
+/// requests are clamped to it, which keeps `blocks * block` far from
+/// overflowing a 32-bit `usize`, and the scratch buffer within 32 MiB.
+pub const MAX_BLOCK: usize = 1 << 16;
 
 /// Opcodes, shared with the TypeScript compiler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,9 +99,12 @@ impl Program {
             return Err(VmError::UnsupportedVersion);
         }
         let [n_args, n_consts, n_temps, n_accs, n_insns] = [1, 2, 3, 4, 5].map(|i| header[i] as usize);
-        if n_args + n_consts + n_temps > MAX_REGS {
-            return Err(VmError::TooManyRegisters);
-        }
+        // Checked, since three u32 counts can overflow wasm32's usize
+        let n_regs = n_args
+            .checked_add(n_consts)
+            .and_then(|n| n.checked_add(n_temps))
+            .filter(|&n| n <= MAX_REGS)
+            .ok_or(VmError::TooManyRegisters)?;
         if n_accs > MAX_ACCS {
             return Err(VmError::TooManyAccumulators);
         }
@@ -119,7 +126,7 @@ impl Program {
         let layout = Layout {
             n_args,
             n_consts,
-            n_regs: n_args + n_consts + n_temps,
+            n_regs,
             n_accs,
         };
         let insns = body
@@ -148,10 +155,10 @@ impl Program {
 
     /// Evaluates the program over `len` elements.
     ///
-    /// `block` is the number of elements per block, rounded up to a multiple
-    /// of the wide vector's lane count; 0 picks one that keeps the scratch
-    /// blocks within 32 KiB. `scratch` is grown on demand, so a caller that keeps it between
-    /// calls allocates once. Reduction results go to `accs_out[..n_accs]`.
+    /// `block` is the number of elements per block, at most [`MAX_BLOCK`] and
+    /// rounded up to a multiple of the wide vector's lane count; 0 picks one
+    /// that keeps the scratch blocks within 32 KiB. `scratch` is grown on
+    /// demand, so a caller that keeps it between calls allocates once. Reduction results go to `accs_out[..n_accs]`.
     /// Reductions sum lane-wise into wide vectors at either width (see
     /// [`crate::ops::f64::sum`]), and blocks are whole wide vectors, so the
     /// summation order depends only on `len`.
@@ -195,7 +202,7 @@ impl Program {
         let block = if block == 0 {
             (AUTO_BLOCK_BYTES / (blocks.max(1) * size_of::<T>())).clamp(MIN_AUTO_BLOCK, MAX_AUTO_BLOCK)
         } else {
-            block
+            block.min(MAX_BLOCK)
         };
         let block = block.next_multiple_of(<T::Wide as Vector<T>>::LANES);
 

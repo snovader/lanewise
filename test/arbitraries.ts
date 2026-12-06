@@ -135,8 +135,15 @@ export const expressionCase: fc.Arbitrary<ExpressionCase> = fc
 
 export const dtype = fc.constantFrom<DType>('f64', 'f32');
 
-/** Block sizes from 1 element, rounded up by the VM, to more than an array */
-export const block = fc.oneof(fc.constant(0), fc.integer({ min: 1, max: 400 }));
+/**
+ * Block sizes from 1 element, rounded up by the VM, to more than an array,
+ * and the largest that `compile()` accepts
+ */
+export const block = fc.oneof(
+    fc.constant(0),
+    fc.integer({ min: 1, max: 400 }),
+    fc.constant(2 ** 16)
+);
 
 export const wideLimit = fc.constantFrom(...WIDE_LIMITS);
 

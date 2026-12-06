@@ -52,16 +52,20 @@ export function compileGraph(
     return allocate(steps, root, nInputs, reduction);
 }
 
+// The traversals below keep their own stacks, rather than recurse, so that
+// an expression as deep as a long loop builds compiles without overflowing
+// the JS stack.
+
 function countUses(root: Node): Map<Node, number> {
     const uses = new Map<Node, number>();
-    const visit = (node: Node): void => {
-        const seen = uses.has(node);
-        uses.set(node, (uses.get(node) ?? 0) + 1);
-        if (!seen && node.kind === 'op') {
-            node.args.forEach(visit);
+    const pending = [root];
+    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+        const count = uses.get(node) ?? 0;
+        uses.set(node, count + 1);
+        if (count === 0 && node.kind === 'op') {
+            pending.push(...node.args);
         }
-    };
-    visit(root);
+    }
     return uses;
 }
 
@@ -115,29 +119,56 @@ function schedule(
         }
         return step;
     };
-    const need = (node: Node): number => {
-        if (node.kind !== 'op') {
-            return 0;
+    const need = (node: Node): number =>
+        node.kind === 'op' ? (needs.get(node) ?? computeNeeds(node)) : 0;
+    // Computes the needs of `node` and of its operands, operands first.
+    const computeNeeds = (node: OpNode): number => {
+        const pending = [node];
+        for (
+            let top = pending.at(-1);
+            top !== undefined;
+            top = pending.at(-1)
+        ) {
+            const operands = lowerOnce(top).args;
+            const unknown = operands.filter(
+                (arg): arg is OpNode => arg.kind === 'op' && !needs.has(arg)
+            );
+            if (unknown.length > 0) {
+                pending.push(...unknown);
+                continue;
+            }
+            pending.pop();
+            needs.set(top, registerNeed(operands.map(need)));
         }
-        let n = needs.get(node);
-        if (n === undefined) {
-            n = registerNeed(lowerOnce(node).args.map(need));
-            needs.set(node, n);
-        }
-        return n;
+        return needs.get(node)!;
     };
     const byNeed = (args: Node[]): Node[] =>
         args.toSorted((x, y) => need(y) - need(x));
 
+    // Emits each step after its operands' steps, in the order of byNeed: a
+    // depth-first traversal whose frames are on `frames`.
     const done = new Set<Node>();
-    const visit = (node: Node): void => {
-        if (node.kind !== 'op' || done.has(node)) {
-            return;
+    const visit = (root: Node): void => {
+        const frames: Array<{ step: Step; operands: Node[]; next: number }> =
+            [];
+        const enter = (node: Node): void => {
+            if (node.kind !== 'op' || done.has(node)) {
+                return;
+            }
+            done.add(node);
+            const step = lowerOnce(node);
+            frames.push({ step, operands: byNeed(step.args), next: 0 });
+        };
+
+        enter(root);
+        for (let top = frames.at(-1); top !== undefined; top = frames.at(-1)) {
+            if (top.next < top.operands.length) {
+                enter(top.operands[top.next++]);
+            } else {
+                frames.pop();
+                steps.push(top.step);
+            }
         }
-        done.add(node);
-        const step = lowerOnce(node);
-        byNeed(step.args).forEach(visit);
-        steps.push(step);
     };
 
     if (!reduction) {

@@ -8,4 +8,4 @@ export const simd = await PortableSimd.load();
 export const DEFAULT_WIDE_LIMIT = 32 * 1024;
 
 /** Limits that make every array narrow, the default, and every array wide */
-export const WIDE_LIMITS = [0, DEFAULT_WIDE_LIMIT, 2 ** 31 - 1];
+export const WIDE_LIMITS = [0, DEFAULT_WIDE_LIMIT, Number.POSITIVE_INFINITY];

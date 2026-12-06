@@ -2,7 +2,7 @@ use std::simd::Simd;
 
 use crate::ops::{self, Binary, Ternary, Unary, binary_with, ternary_with, unary_with};
 use crate::vector::{Element, Vector};
-use crate::vm::{Opcode, Program, VERSION, VmError};
+use crate::vm::{MAX_BLOCK, Opcode, Program, VERSION, VmError};
 
 /// Values that exercise every special case of the operations.
 const SPECIAL: [f64; 14] = [
@@ -203,7 +203,7 @@ macro_rules! element_tests {
             fn vm_matches_scalar_for_every_block_size() {
                 let program = Program::new(&program()).unwrap();
                 for len in LENGTHS {
-                    for block in [0, 1, 8, 100, 1024] {
+                    for block in [0, 1, 8, 100, 1024, MAX_BLOCK + 1, u32::MAX as usize, usize::MAX] {
                         let [a, b, c] = inputs(len);
                         let mut out = vec![<$t>::NAN; len];
                         let mut out2 = vec![<$t>::NAN; len];
@@ -259,7 +259,7 @@ macro_rules! element_tests {
                     let a: Vec<$t> = a.iter().map(finite).collect();
                     let b: Vec<$t> = b.iter().map(finite).collect();
                     let expected = unsafe { ops::$t::dot(a.as_ptr(), b.as_ptr(), len) } as f64;
-                    for block in [0, 64, 1024] {
+                    for block in [0, 64, 1024, MAX_BLOCK + 1, u32::MAX as usize, usize::MAX] {
                         let mut accs = [0.0; 2];
                         let args = [a.as_ptr().cast_mut(), b.as_ptr().cast_mut()];
                         unsafe { program.run::<$t>(&args, len, block, &mut Vec::new(), &mut accs) }.unwrap();
@@ -309,6 +309,12 @@ fn rejects_invalid_programs() {
         VmError::BadRegister
     );
     assert_eq!(err(header(40, 0, 30, 0, &[])), VmError::TooManyRegisters);
+    // Counts whose sum wraps a 32-bit usize, as on wasm32
+    assert_eq!(
+        err(vec![VERSION, u32::MAX, 1, 0, 0, 0, 0, 0]),
+        VmError::TooManyRegisters
+    );
+    assert_eq!(err(vec![VERSION, 1, 0, u32::MAX, 0, 0]), VmError::TooManyRegisters);
     let mut truncated = header(2, 0, 0, 0, &[[Opcode::Add as u32, 1, 0, 1, 0]]);
     truncated.pop();
     assert_eq!(err(truncated), VmError::Truncated);

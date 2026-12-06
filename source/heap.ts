@@ -49,7 +49,10 @@ type Ternary = (
     len: number
 ) => number;
 
-/** Where to load the WASM module from: bytes, a compiled module, or a URL. */
+/**
+ * Where to load the WASM module from: bytes, a compiled module, a URL, or a
+ * string that is an absolute URL or a file path.
+ */
 export type WasmSource = BufferSource | WebAssembly.Module | URL | string;
 
 // The module that `yarn build` writes, beside the bundle: the same file from
@@ -58,6 +61,9 @@ const DEFAULT_WASM = new URL('../dist/portable_simd.wasm', import.meta.url);
 
 /** Arrays and buffers are aligned for v128 loads. */
 export const ALIGN = 16;
+
+/** The largest `usize` on wasm32: JS passes `alloc` its size modulo 2^32. */
+const MAX_ALLOC_BYTES = 2 ** 32 - 1;
 
 export async function instantiate(
     source: WasmSource = DEFAULT_WASM
@@ -76,7 +82,7 @@ async function readBytes(
     if (!(source instanceof URL) && typeof source !== 'string') {
         return source;
     }
-    const url = new URL(source, import.meta.url);
+    const url = await urlOf(source);
     if (url.protocol === 'file:') {
         const { readFile } = await import('node:fs/promises');
         return new Uint8Array(await readFile(url));
@@ -86,6 +92,22 @@ async function readBytes(
         throw new Error(`failed to fetch ${url}: ${response.status}`);
     }
     return response.arrayBuffer();
+}
+
+/**
+ * A string is an absolute URL, or else a file path, which Node resolves
+ * against the working directory. A Windows path such as `C:\x.wasm` parses
+ * as a URL whose scheme is its drive letter, so a one-letter scheme is a path.
+ */
+async function urlOf(source: URL | string): Promise<URL> {
+    if (source instanceof URL) {
+        return source;
+    }
+    if (URL.canParse(source) && !/^[a-z]:/i.test(source)) {
+        return new URL(source);
+    }
+    const { pathToFileURL } = await import('node:url');
+    return pathToFileURL(source);
 }
 
 /**
@@ -105,9 +127,12 @@ export class Heap {
         this.#f64 = new Float64Array(this.#buffer);
     }
 
-    /** Allocates zeroed bytes; throws when linear memory is exhausted. */
+    /** Allocates zeroed bytes; throws when linear memory can't hold them. */
     alloc(bytes: number): number {
-        const ptr = this.exports.alloc(bytes, ALIGN) >>> 0;
+        const ptr =
+            bytes <= MAX_ALLOC_BYTES
+                ? this.exports.alloc(bytes, ALIGN) >>> 0
+                : 0;
         if (ptr === 0) {
             throw new RangeError(
                 `cannot allocate ${bytes} bytes in WASM memory`

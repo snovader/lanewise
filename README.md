@@ -42,9 +42,11 @@ alpha.run(simd.i32(2), pixels); // wraps like (Math.imul(p >>> 24, 3) + 1) | 0
   values: `add` is `(a + b) | 0`, `sub` `(a - b) | 0`, `mul` `Math.imul(a, b)`,
   `neg` `-a | 0` and `abs` `Math.abs(a) | 0`, so the minimum negates to itself.
   `min` and `max` are `Math.min` and `Math.max`, and `mulAdd(b, c)` is
-  `(Math.imul(x, b) + c) | 0`. The bitwise operations are JS's `&`, `|`, `^` and
-  `~`, and the shifts `<<`, `>>` and `(a >>> n) | 0`, with the count masked to
-  0–31 as JS masks it.
+  `(Math.imul(x, b) + c) | 0`. A constant from 2^31 to 2^32 − 1 wraps, as `| 0`
+  wraps it, which gives what JS gives for every operation but `min` and `max`,
+  so those two reject it. The bitwise operations are JS's `&`, `|`, `^` and `~`,
+  and the shifts `<<`, `>>` and `(a >>> n) | 0`, with the count masked to 0–31
+  as JS masks it.
 - **Each operation belongs to its types.** `div` and `sqrt` are for `f64` and
   `f32` only, and the bitwise operations and shifts for `i32` only. Any other
   use throws a `TypeError`.
@@ -94,7 +96,9 @@ Expressions (`simd.compile(build, { dtype?, inputs?, block? })`):
   `TypeError`.
 - Operands are expressions or numbers. A number is rounded to a float type. In
   an `i32` program, it must be an integer from −2^31 to 2^32 − 1, wrapped as
-  `| 0` wraps it, so that a mask such as `0xff000000` works. Another number
+  `| 0` wraps it, so that a mask such as `0xff000000` works. For `min` and
+  `max`, it must be from −2^31 to 2^31 − 1: JS compares a number before it
+  wraps, so `Math.max(x, 0x80000000) | 0` is −2^31, not `x`. Another number
   throws a `RangeError`.
 - Returning an expression gives an `ElementwiseProgram`, run as
   `run(out, ...inputs)`. Returning `expr.sum()` gives a `ReductionProgram`, run

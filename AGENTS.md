@@ -106,8 +106,9 @@ them: the author does.
 - Decide failure behavior explicitly for each API. Arrays of another length
   throw a `RangeError`, of another element type a `TypeError`, and use after
   `free()` an `Error`. An operation of another family of element types throws a
-  `TypeError`, and an `i32` constant out of range a `RangeError`. Document and
-  test the choice.
+  `TypeError`, and an `i32` constant out of range a `RangeError`: out of −2^31
+  to 2^32 − 1, or for `min` and `max`, which compare it before it wraps, out of
+  −2^31 to 2^31 − 1. Document and test the choice.
 - Don't recheck at runtime what documented usage or the types already guarantee.
   Enforce correctness at the boundary that owns it: the TypeScript API checks
   what callers pass, and `vm_compile` checks bytecode.
@@ -183,14 +184,16 @@ them: the author does.
   tell −0 from 0. Compare single numbers with `toBe`.
 - Prefer property tests, with `it.prop` of `hypotes/fast-check`. The reference
   is `ScalarExpr`, of `test/reference.ts`, which applies JS's own operations to
-  each element. The arbitraries, of `test/arbitraries.ts`, draw element types,
-  expression trees of each type's operations, arrays with −0, NaN, infinities
-  and subnormals or with the int32 extremes, integer constants, shift counts,
-  block sizes and wide limits.
+  each element, to an `i32` constant as it is, unwrapped. The arbitraries, of
+  `test/arbitraries.ts`, draw element types, expression trees of each type's
+  operations, arrays with −0, NaN, infinities and subnormals or with the int32
+  extremes, the integer constants that each operation takes, shift counts, block
+  sizes and wide limits.
 - Check that a property test fails against code that loses the property. A wrong
-  fusion of `a - b * c`, float sums at the narrow width, an arithmetic `shru`
-  and a saturating `i32` `abs` all fail the properties. A generator whose cases
-  rarely reach a pattern tests nothing: sample it with `fc.sample` and count.
+  fusion of `a - b * c`, float sums at the narrow width, an arithmetic `shru`, a
+  saturating `i32` `abs`, and an `i32` `max` that wraps its constant before it
+  compares all fail the properties. A generator whose cases rarely reach a
+  pattern tests nothing: sample it with `fc.sample` and count.
 - Restore the instance's wide limit after a test that changes it, with
   `afterEach`.
 - `cargo test` covers the kernels and the VM natively, at both widths, against

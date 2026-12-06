@@ -106,6 +106,22 @@ describe('i32 kernels', () => {
         expect([...out.view()]).toStrictEqual([MIN, MAX, 0x20001, MIN]);
     });
 
+    it.prop([fc.nat({ max: 3000 }), wideLimit])(
+        'may write into one of their inputs',
+        (length, limit) => {
+            simd.setWideLimitBytes(limit);
+            const values = Array.from({ length }, (_, i) => Math.imul(i, 0x9e3779b9));
+            using a = simd.from(values, 'i32');
+            using b = simd.from(values.toReversed(), 'i32');
+            const expected = evaluate('i32', [a.view(), b.view()], ([x, y]) => x.xor(y).shr(5));
+
+            simd.xor(a, a, b);
+            simd.shr(a, a, 5);
+
+            expectSameElements(a.view(), expected);
+        }
+    );
+
     it('mask a shift count to 0–31, as JS does', () => {
         using a = simd.from(new Int32Array([1, -1, MIN]));
         using out = simd.i32(3);
@@ -123,20 +139,28 @@ describe('kernels of one family of element types', () => {
     const floatOnly = ['div', 'sqrt'] as const;
     const integerOnly = ['and', 'or', 'xor', 'not', 'shl', 'shr', 'shru'] as const;
 
-    function call(name: string, type: DType): void {
-        using a = simd[type](4);
-        callKernel(name, a, a, a);
+    /** Expects `error` from the kernel `name`, which leaves its array as it was */
+    function expectRejected(name: string, type: DType, error: TypeError): void {
+        using a = simd.from([1.5, -0, Number.NaN, -3], type);
+        const before = [...a.view()];
+
+        expect(() => callKernel(name, a, a, a)).toThrow(error);
+        expectSameElements(a.view(), before);
     }
 
-    it('throw a TypeError for an element type that lacks them', () => {
+    it('throw a TypeError for an element type that lacks them, and write nothing', () => {
         for (const name of floatOnly) {
-            expect(() => call(name, 'i32')).toThrow(
+            expectRejected(
+                name,
+                'i32',
                 new TypeError(`${name} needs a float element type, not i32`)
             );
         }
         for (const type of ['f64', 'f32'] as const) {
             for (const name of integerOnly) {
-                expect(() => call(name, type)).toThrow(
+                expectRejected(
+                    name,
+                    type,
                     new TypeError(`${name} needs an integer element type, not ${type}`)
                 );
             }

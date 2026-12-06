@@ -639,6 +639,12 @@ fn accepts_each_opcode_only_for_its_family() {
             let err = program(element_type, opcode).unwrap_err();
             assert_eq!(err, VmError::OpcodeForOtherType, "{element_type:?} {opcode:?}");
         }
+        // The family first, before a count that would be out of range
+        for opcode in [Opcode::Shl, Opcode::Shr, Opcode::Shru] {
+            let shift = code(element_type, 2, 0, 0, 0, &[[opcode as u32, 1, 0, 32, 0]]);
+            let err = Program::new(&shift).unwrap_err();
+            assert_eq!(err, VmError::OpcodeForOtherType, "{element_type:?} {opcode:?}");
+        }
     }
     for opcode in float_only {
         let err = program(ElementType::I32, opcode).unwrap_err();

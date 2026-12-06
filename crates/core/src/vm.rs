@@ -352,6 +352,7 @@ struct Layout {
 }
 
 fn decode_insn(&[opcode, dst, a, b, c]: &[u32; INSN_WORDS], layout: &Layout) -> Result<Insn, VmError> {
+    check_family(opcode, layout.element_type)?;
     let shift = (Opcode::Shl as u32..=Opcode::Shru as u32).contains(&opcode);
     let [dst, a, b, c] = [dst, a, b, c].map(|w| w as usize);
     if shift && b > 31 {
@@ -374,23 +375,11 @@ fn decode_insn(&[opcode, dst, a, b, c]: &[u32; INSN_WORDS], layout: &Layout) -> 
     }
 
     let dst = dst8;
-    let float = layout.element_type.is_float();
-    // An instruction of one family only, which the other family's programs
-    // can't hold.
-    let only = |of_this_family: bool, insn: Insn| {
-        if of_this_family {
-            Ok(insn)
-        } else {
-            Err(VmError::OpcodeForOtherType)
-        }
-    };
-    let float_only = |insn| only(float, insn);
-    let int_only = |insn| only(!float, insn);
     match opcode {
         0 => Ok(Insn::Mov { dst, a }),
         1 => Ok(Insn::Unary { op: Unary::Neg, dst, a }),
         2 => Ok(Insn::Unary { op: Unary::Abs, dst, a }),
-        3 => float_only(Insn::FloatUnary {
+        3 => Ok(Insn::FloatUnary {
             op: FloatUnary::Sqrt,
             dst,
             a,
@@ -413,7 +402,7 @@ fn decode_insn(&[opcode, dst, a, b, c]: &[u32; INSN_WORDS], layout: &Layout) -> 
             a,
             b,
         }),
-        7 => float_only(Insn::FloatBinary {
+        7 => Ok(Insn::FloatBinary {
             op: FloatBinary::Div,
             dst,
             a,
@@ -447,48 +436,62 @@ fn decode_insn(&[opcode, dst, a, b, c]: &[u32; INSN_WORDS], layout: &Layout) -> 
         }),
         12 => Ok(Insn::Sum { acc: dst, a }),
         13 => Ok(Insn::Dot { acc: dst, a, b }),
-        14 => int_only(Insn::IntBinary {
+        14 => Ok(Insn::IntBinary {
             op: IntBinary::And,
             dst,
             a,
             b,
         }),
-        15 => int_only(Insn::IntBinary {
+        15 => Ok(Insn::IntBinary {
             op: IntBinary::Or,
             dst,
             a,
             b,
         }),
-        16 => int_only(Insn::IntBinary {
+        16 => Ok(Insn::IntBinary {
             op: IntBinary::Xor,
             dst,
             a,
             b,
         }),
-        17 => int_only(Insn::IntUnary {
+        17 => Ok(Insn::IntUnary {
             op: IntUnary::Not,
             dst,
             a,
         }),
-        18 => int_only(Insn::Shift {
+        18 => Ok(Insn::Shift {
             op: Shift::Shl,
             dst,
             a,
             count: b,
         }),
-        19 => int_only(Insn::Shift {
+        19 => Ok(Insn::Shift {
             op: Shift::Shr,
             dst,
             a,
             count: b,
         }),
-        20 => int_only(Insn::Shift {
+        20 => Ok(Insn::Shift {
             op: Shift::Shru,
             dst,
             a,
             count: b,
         }),
         _ => Err(VmError::BadOpcode),
+    }
+}
+
+/// Rejects an opcode of the other family of element types, before its
+/// operands, so that a float program's shift reports its opcode rather than
+/// its count.
+fn check_family(opcode: u32, element_type: ElementType) -> Result<(), VmError> {
+    let float_only = opcode == Opcode::Sqrt as u32 || opcode == Opcode::Div as u32;
+    let int_only = (Opcode::And as u32..=Opcode::Shru as u32).contains(&opcode);
+    let float = element_type.is_float();
+    if (float_only && !float) || (int_only && float) {
+        Err(VmError::OpcodeForOtherType)
+    } else {
+        Ok(())
     }
 }
 

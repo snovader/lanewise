@@ -65,6 +65,25 @@ describe('compiled expressions', () => {
         }
     );
 
+    it.prop([fc.nat({ max: 3000 })])('may write into one of their inputs, for i32 too', length => {
+        using a = simd.from(
+            Array.from({ length }, (_, i) => Math.imul(i, 0x9e3779b9)),
+            'i32'
+        );
+        using b = simd.from(
+            Array.from({ length }, (_, i) => i * 7919 - 2 ** 30),
+            'i32'
+        );
+        const expected = evaluate('i32', [a.view(), b.view()], ([x, y]) => x.mul(y).add(x).shru(3));
+
+        using program = simd.compile((x, y) => x.mul(y).add(x).shru(3), {
+            dtype: 'i32'
+        });
+        program.run(a, a, b);
+
+        expectSameElements(a.view(), expected);
+    });
+
     it('copies an input that is the result', () => {
         using a = simd.from([1, -0, Number.NaN]);
         using out = simd.f64(3);
@@ -141,6 +160,24 @@ describe('compiled expressions', () => {
                 `an i32 constant must be an integer from -2^31 to 2^32 - 1, not ${value}`
             )
         );
+    });
+
+    it.prop([
+        fc.constantFrom('min' as const, 'max' as const),
+        fc.oneof(
+            fc.integer({ min: 0, max: 2 ** 31 - 1 }).map(x => x + 2 ** 31),
+            fc.double().filter(x => !Number.isInteger(x)),
+            fc.nat().map(x => -(2 ** 31) - 1 - x)
+        )
+    ])('rejects an i32 constant of min or max that is not an int32', (op, value) => {
+        const error = new RangeError(
+            `an i32 constant of ${op} must be an integer from -2^31 to 2^31 - 1, not ${value}`
+        );
+
+        // JS compares the constant before it wraps: Math.max(5, 0x80000000) | 0
+        // is -2^31, where max(5, 0x80000000 | 0) would be 5
+        expect(() => simd.compile(x => x[op](value), { dtype: 'i32' })).toThrow(error);
+        expect(() => simd.compile(x => x.add(x)[op](value), { dtype: 'i32' })).toThrow(error);
     });
 
     it('rejects a block size that is not an integer from 0 to 65,536', () => {

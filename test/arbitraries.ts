@@ -95,20 +95,50 @@ export function elementOf(type: DType): fc.Arbitrary<number> {
     return type === 'i32' ? integerElement : floatElement;
 }
 
+/**
+ * The constants of one family: those that every operation but `min` and
+ * `max` takes, and those that `min` and `max` take
+ */
+interface Constants {
+    wrapped: fc.Arbitrary<number>;
+    compared: fc.Arbitrary<number>;
+}
+
 const floatConstant = fc.oneof(
     fc.constantFrom(0, -0, 0.5, 2, 0.1, Number.NaN, Number.POSITIVE_INFINITY),
     fc.double()
 );
 
+const FLOAT_CONSTANTS: Constants = {
+    wrapped: floatConstant,
+    compared: floatConstant
+};
+
 /**
  * `i32` constants: integers from −2^31 to 2^32 − 1, which wrap, as a mask
- * such as 0xff000000 does
+ * such as 0xff000000 does, but only int32 values for `min` and `max`, which
+ * compare a constant before it wraps
  */
-const integerConstant = fc.oneof(
-    fc.constantFrom(0, -0, 1, -1, 0xff, 0xff000000, 2 ** 32 - 1, -(2 ** 31)),
-    fc.integer(),
-    fc.integer({ min: 0, max: 2 ** 31 - 1 }).map(x => x + 2 ** 31)
-);
+const INTEGER_CONSTANTS: Constants = {
+    wrapped: fc.oneof(
+        fc.constantFrom(
+            0,
+            -0,
+            1,
+            -1,
+            0xff,
+            0xff000000,
+            2 ** 32 - 1,
+            -(2 ** 31)
+        ),
+        fc.integer(),
+        fc.integer({ min: 0, max: 2 ** 31 - 1 }).map(x => x + 2 ** 31)
+    ),
+    compared: fc.oneof(
+        fc.constantFrom(0, -0, 1, -1, 0xff, -(2 ** 31), 2 ** 31 - 1),
+        fc.integer()
+    )
+};
 
 /**
  * Shift counts, which JS masks to 0–31: in range, out of range, and
@@ -120,13 +150,44 @@ const shiftCount = fc.oneof(
     fc.double({ min: -64, max: 64 })
 );
 
-// Products, sums and differences are weighted, as the compiler fuses them
-function binaryOp(operations: Operations): fc.Arbitrary<BinaryOp> {
-    const fused: BinaryOp[] = ['add', 'sub', 'mul'];
-    const others = operations.binary.filter(op => !fused.includes(op));
+const FUSED: BinaryOp[] = ['add', 'sub', 'mul'];
+const COMPARISONS: BinaryOp[] = ['min', 'max'];
+
+/**
+ * Binary nodes of `ops`, whose right operand is `operand` or, in one case of
+ * six, the left operand itself
+ */
+function binaryNode(
+    ops: BinaryOp[],
+    x: fc.Arbitrary<Tree>,
+    operand: fc.Arbitrary<Tree>
+): fc.Arbitrary<Tree> {
+    return fc.record({
+        kind: fc.constant('binary' as const),
+        op: fc.constantFrom(...ops),
+        x,
+        y: fc.oneof(
+            { arbitrary: operand, weight: 5 },
+            { arbitrary: fc.constant('x' as const), weight: 1 }
+        )
+    });
+}
+
+/** Operands: mostly expressions, and constants of `constant` */
+function operandOf(
+    expr: fc.Arbitrary<Tree>,
+    constant: fc.Arbitrary<number>
+): fc.Arbitrary<Tree> {
     return fc.oneof(
-        { arbitrary: fc.constantFrom(...fused), weight: 3 },
-        { arbitrary: fc.constantFrom(...others), weight: 1 }
+        { depthSize: 'large', depthIdentifier: 'tree' },
+        { arbitrary: expr, weight: 4 },
+        {
+            arbitrary: fc.record({
+                kind: fc.constant('constant' as const),
+                value: constant
+            }),
+            weight: 1
+        }
     );
 }
 
@@ -137,8 +198,12 @@ function binaryOp(operations: Operations): fc.Arbitrary<BinaryOp> {
  */
 function treeOf(
     operations: Operations,
-    constant: fc.Arbitrary<number>
+    constants: Constants
 ): fc.Arbitrary<Tree> {
+    // Products, sums and differences are weighted, as the compiler fuses them
+    const others = operations.binary.filter(
+        op => !FUSED.includes(op) && !COMPARISONS.includes(op)
+    );
     const shifts =
         operations.shift.length === 0
             ? []
@@ -151,7 +216,11 @@ function treeOf(
                           count: shiftCount
                       })
               ];
-    const { expr } = fc.letrec<{ expr: Tree; operand: Tree }>(tie => ({
+    const { expr } = fc.letrec<{
+        expr: Tree;
+        operand: Tree;
+        compared: Tree;
+    }>(tie => ({
         expr: fc.oneof(
             { maxDepth: 6, depthSize: 'large', depthIdentifier: 'tree' },
             fc.record({
@@ -167,16 +236,15 @@ function treeOf(
                 weight: 1
             },
             {
-                arbitrary: fc.record({
-                    kind: fc.constant('binary' as const),
-                    op: binaryOp(operations),
-                    x: tie('expr'),
-                    y: fc.oneof(
-                        { arbitrary: tie('operand'), weight: 5 },
-                        { arbitrary: fc.constant('x' as const), weight: 1 }
-                    )
-                }),
+                arbitrary: binaryNode(FUSED, tie('expr'), tie('operand')),
                 weight: 3
+            },
+            {
+                arbitrary: fc.oneof(
+                    binaryNode(others, tie('expr'), tie('operand')),
+                    binaryNode(COMPARISONS, tie('expr'), tie('compared'))
+                ),
+                weight: 1
             },
             fc.record({
                 kind: fc.constant('ternary' as const),
@@ -187,25 +255,16 @@ function treeOf(
             }),
             ...shifts.map(shift => shift(tie('expr')))
         ),
-        operand: fc.oneof(
-            { depthSize: 'large', depthIdentifier: 'tree' },
-            { arbitrary: tie('expr'), weight: 4 },
-            {
-                arbitrary: fc.record({
-                    kind: fc.constant('constant' as const),
-                    value: constant
-                }),
-                weight: 1
-            }
-        )
+        operand: operandOf(tie('expr'), constants.wrapped),
+        compared: operandOf(tie('expr'), constants.compared)
     }));
     // At most 40 leaves, so that the constants and temporaries fit the VM's
     // 64 registers
     return expr.filter(t => leaves(t) <= 40);
 }
 
-const FLOAT_TREE = treeOf(FLOAT_OPERATIONS, floatConstant);
-const INTEGER_TREE = treeOf(INTEGER_OPERATIONS, integerConstant);
+const FLOAT_TREE = treeOf(FLOAT_OPERATIONS, FLOAT_CONSTANTS);
+const INTEGER_TREE = treeOf(INTEGER_OPERATIONS, INTEGER_CONSTANTS);
 
 /**
  * Arrays of `count` inputs of up to `maxLength` elements of `type`, of one

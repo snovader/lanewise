@@ -121,7 +121,8 @@ export class PortableSimd {
      * intermediate rounded by `Math.fround`, and for `i32` wrapped by `| 0`),
      * except that float sums accumulate per vector lane. An operation that
      * the element type doesn't have throws a TypeError, and an `i32` constant
-     * that isn't an integer from −2^31 to 2^32 − 1 a RangeError.
+     * that isn't an integer from −2^31 to 2^32 − 1 a RangeError, as does one
+     * of `min` or `max` from 2^31 to 2^32 − 1, which JS compares unwrapped.
      */
     compile<R extends Expr | Reduction, D extends DType = 'f64'>(
         build: Build<R>,
@@ -335,17 +336,16 @@ export class PortableSimd {
         a: SimdArray<D>
     ): void {
         const len = sameShape(out, a);
-        checkOperation(OPCODE_NAMES[op], out.dtype);
         const heap = this.#heap;
-        checkStatus(
-            this.#kernels[out.dtype].unary(
-                op,
-                out.pointerIn(heap),
-                a.pointerIn(heap),
-                len
-            ),
-            'kernel failed'
+        const status = this.#kernels[out.dtype].unary(
+            op,
+            out.pointerIn(heap),
+            a.pointerIn(heap),
+            len
         );
+        if (status !== 0) {
+            throwKernelError(status, op, out.dtype);
+        }
     }
 
     #binary<D extends DType>(
@@ -355,18 +355,17 @@ export class PortableSimd {
         b: SimdArray<D>
     ): void {
         const len = sameShape(out, a, b);
-        checkOperation(OPCODE_NAMES[op], out.dtype);
         const heap = this.#heap;
-        checkStatus(
-            this.#kernels[out.dtype].binary(
-                op,
-                out.pointerIn(heap),
-                a.pointerIn(heap),
-                b.pointerIn(heap),
-                len
-            ),
-            'kernel failed'
+        const status = this.#kernels[out.dtype].binary(
+            op,
+            out.pointerIn(heap),
+            a.pointerIn(heap),
+            b.pointerIn(heap),
+            len
         );
+        if (status !== 0) {
+            throwKernelError(status, op, out.dtype);
+        }
     }
 
     #ternary<D extends DType>(
@@ -378,20 +377,24 @@ export class PortableSimd {
     ): void {
         const len = sameShape(out, a, b, c);
         const heap = this.#heap;
-        checkStatus(
-            this.#kernels[out.dtype].ternary(
-                op,
-                out.pointerIn(heap),
-                a.pointerIn(heap),
-                b.pointerIn(heap),
-                c.pointerIn(heap),
-                len
-            ),
-            'kernel failed'
+        const status = this.#kernels[out.dtype].ternary(
+            op,
+            out.pointerIn(heap),
+            a.pointerIn(heap),
+            b.pointerIn(heap),
+            c.pointerIn(heap),
+            len
         );
+        if (status !== 0) {
+            throwKernelError(status, op, out.dtype);
+        }
     }
 
-    /** The export masks the count to 0–31, as JS masks it */
+    /**
+     * The export masks the count to 0–31, as JS masks it. It reads any
+     * arrays as int32 ones, so float arrays, which an untyped caller may pass,
+     * throw here.
+     */
     #shift(
         op: Opcode,
         out: SimdArray<'i32'>,
@@ -399,19 +402,34 @@ export class PortableSimd {
         count: number
     ): void {
         const len = sameShape(out, a);
-        checkOperation(OPCODE_NAMES[op], out.dtype);
+        if (out.dtype !== 'i32') {
+            checkOperation(OPCODE_NAMES[op], out.dtype);
+        }
         const heap = this.#heap;
-        checkStatus(
-            heap.exports.shift_i32(
-                op,
-                out.pointerIn(heap),
-                a.pointerIn(heap),
-                count,
-                len
-            ),
-            'kernel failed'
+        const status = heap.exports.shift_i32(
+            op,
+            out.pointerIn(heap),
+            a.pointerIn(heap),
+            count,
+            len
         );
+        if (status !== 0) {
+            throwKernelError(status, op, out.dtype);
+        }
     }
+}
+
+/**
+ * Throws for a kernel's non-zero status. The exports return the unknown
+ * opcode's status for an opcode of the other family, which this reports as
+ * the TypeError that `checkOperation` throws, so that a successful call
+ * doesn't check the operation. The callers test the status themselves: a
+ * call of this function on every success cost 24 B of heap per six kernel
+ * calls in `yarn bench`.
+ */
+function throwKernelError(status: number, op: Opcode, dtype: DType): void {
+    checkOperation(OPCODE_NAMES[op], dtype);
+    checkStatus(status, 'kernel failed');
 }
 
 function dtypeOf(values: ArrayLike<number>): DType {

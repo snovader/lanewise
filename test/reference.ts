@@ -117,10 +117,16 @@ export class ScalarExpr implements Arith<ScalarExpr> {
         return this.#with(this.value >>> count);
     }
 
+    /**
+     * A number operand as JS's own operation takes it: rounded for `f32`, as
+     * the library rounds constants, but an `i32` constant unwrapped, so that
+     * `max(0x80000000)` is `Math.max(x, 0x80000000) | 0`
+     */
     #of(other: ScalarExpr | number): number {
-        return typeof other === 'number'
-            ? round(other, this.#dtype)
-            : other.value;
+        if (typeof other !== 'number') {
+            return other.value;
+        }
+        return this.#dtype === 'i32' ? other : round(other, this.#dtype);
     }
 
     #with(value: number): ScalarExpr {

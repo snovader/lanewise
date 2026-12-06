@@ -127,7 +127,7 @@ function schedule(
         return n;
     };
     const byNeed = (args: Node[]): Node[] =>
-        [...args].sort((x, y) => need(y) - need(x));
+        args.toSorted((x, y) => need(y) - need(x));
 
     const done = new Set<Node>();
     const visit = (node: Node): void => {

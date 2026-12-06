@@ -1,0 +1,14 @@
+{
+    "extends": "@snovader/tsconfig/node",
+    "compilerOptions": {
+        // The types of WebAssembly, which @types/node leaves to this library
+        "lib": ["ESNext", "WebWorker"]
+    },
+    "include": [
+        "source",
+        "test",
+        "benchmarks",
+        "scripts",
+        "*.config.ts"
+    ]
+}

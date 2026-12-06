@@ -1,0 +1,122 @@
+Node v26.13.1, V8 14.6.202.34-node.40, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register. Process state: entry script from TypeScript source.
+Per call, of at least 31 interleaved rounds of 5 ms per variant after 10 warm-up rounds, in an order that rotates each variant through each position:
+the fastest and median round, the interquartile range as a share of the median, the ratio to the group's first variant by the statistic that the group leads with, a 95% interval of the median of the per-round ratios, and the bytes allocated on the heap and in array buffers outside it.
+(node:31878) ExperimentalWarning: vm.measureMemory is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+a * b + c, 16 elements: 32 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop             23.4 ns    23.8 ns     1.4%    1.00×                        0 B         0 B
+  compiled            34.2 ns    35.1 ns     1.9%    1.46×      1.46–1.49        40 B         0 B
+  mulAdd kernel       20.1 ns    20.6 ns     1.6%    0.86×      0.86–0.87        40 B         0 B
+  JS loop A/A         23.3 ns    24.0 ns     1.8%    1.00×      1.00–1.01         0 B         0 B
+
+a * b + c, 256 elements: 32 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop              320 ns     330 ns     1.5%    1.00×                        0 B         0 B
+  compiled            85.3 ns    87.6 ns     1.8%    0.27×      0.26–0.27        72 B         0 B
+  mulAdd kernel       61.4 ns    63.2 ns     1.0%    0.19×      0.19–0.19        40 B         0 B
+  JS loop A/A          322 ns     328 ns     1.9%    1.01×      0.99–1.01         0 B         0 B
+
+a * b + c, 4096 elements: 32 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop             4.99 µs    5.33 µs   301.6%    1.00×                        0 B         0 B
+  compiled            1.55 µs    1.60 µs     2.9%    0.31×     0.076–0.31        72 B         0 B
+  mulAdd kernel       1.51 µs    1.55 µs     2.5%    0.29×     0.074–0.30        40 B         0 B
+  JS loop A/A         4.99 µs    5.27 µs   303.7%    1.00×      0.99–1.01         0 B         0 B
+  JS loop: the first 10 rounds ran near 21.4 µs, and the other 22 near 5.14 µs: 10 more warm-up rounds would leave the slower ones out
+  mulAdd kernel: the last 4 rounds ran near 4.19 µs, and the other 28 near 1.54 µs: another run shows whether that repeats, and V8's report whether its code deoptimized
+  JS loop A/A: the first 11 rounds ran near 21.3 µs, and the other 21 near 5.09 µs: 11 more warm-up rounds would leave the slower ones out
+
+a * b + c, 65536 elements: 32 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop             84.2 µs     344 µs    41.6%    1.00×                        0 B         0 B
+  compiled            19.8 µs    20.9 µs    83.1%   0.060×    0.059–0.062        72 B         0 B
+  mulAdd kernel       19.5 µs    20.2 µs    98.5%   0.059×    0.058–0.061        40 B         0 B
+  JS loop A/A         91.6 µs     349 µs    67.6%    1.01×      1.00–1.01         0 B         0 B
+  compiled: the first 11 rounds ran near 48.1 µs, and the other 21 near 20.3 µs: 11 more warm-up rounds would leave the slower ones out
+  mulAdd kernel: the first 11 rounds ran near 43.8 µs, and the other 21 near 20.0 µs: 11 more warm-up rounds would leave the slower ones out
+  JS loop A/A: two modes, 24 rounds near 345 µs and 8 near 739 µs
+
+a * b + c, 1048576 elements: 32 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop             1.32 ms    1.36 ms     6.2%    1.00×                        0 B         0 B
+  compiled             409 µs     429 µs     9.6%    0.31×      0.31–0.32        72 B         0 B
+  mulAdd kernel        408 µs     430 µs     9.3%    0.31×      0.30–0.32        40 B         0 B
+  JS loop A/A         1.32 ms    1.34 ms     3.4%    0.99×      0.97–1.00         0 B         0 B
+
+sqrt(a * a + b * b) * c - 1, 16 elements: 32 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop             28.1 ns    28.4 ns     1.3%    1.00×                        0 B         0 B
+  compiled            59.3 ns    60.5 ns     2.0%    2.11×      2.11–2.14        72 B         0 B
+  6 kernel calls      87.4 ns    88.4 ns     1.3%    3.11×      3.07–3.12         0 B         0 B
+  JS loop A/A         28.2 ns    28.5 ns     1.5%    1.00×      1.00–1.01         0 B         0 B
+
+sqrt(a * a + b * b) * c - 1, 256 elements: 32 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop              398 ns     402 ns     1.7%    1.00×                        0 B         0 B
+  compiled             260 ns     267 ns     2.2%    0.65×      0.65–0.67        72 B         0 B
+  6 kernel calls       317 ns     321 ns     2.2%    0.80×      0.79–0.80        24 B         0 B
+  JS loop A/A          398 ns     404 ns     2.0%    1.00×      0.99–1.01         0 B         0 B
+
+sqrt(a * a + b * b) * c - 1, 4096 elements: 32 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop             6.20 µs    6.47 µs   230.8%    1.00×                        0 B         0 B
+  compiled            3.95 µs    4.03 µs     2.6%    0.62×      0.19–0.63        72 B         0 B
+  6 kernel calls      4.84 µs    4.93 µs     2.6%    0.76×      0.23–0.78        24 B         0 B
+  JS loop A/A         6.20 µs    6.50 µs   227.8%    1.00×      0.99–1.01         0 B         0 B
+  JS loop: the first 14 rounds ran near 21.3 µs, and the other 18 near 6.35 µs: 14 more warm-up rounds would leave the slower ones out
+  JS loop A/A: the first 13 rounds ran near 21.2 µs, and the other 19 near 6.34 µs: 13 more warm-up rounds would leave the slower ones out
+
+sqrt(a * a + b * b) * c - 1, 65536 elements: 32 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop              339 µs     345 µs     1.2%    1.00×                        0 B         0 B
+  compiled            65.3 µs    69.3 µs     3.9%    0.20×      0.20–0.20        72 B         0 B
+  6 kernel calls      93.6 µs    98.8 µs     2.4%    0.29×      0.28–0.29        24 B         0 B
+  JS loop A/A          336 µs     345 µs     1.6%    1.00×      1.00–1.01         0 B         0 B
+
+sqrt(a * a + b * b) * c - 1, 1048576 elements: 32 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop             1.64 ms    1.69 ms     2.8%    1.00×                        0 B         0 B
+  compiled            1.26 ms    1.32 ms     7.1%    0.78×      0.77–0.81        72 B         0 B
+  6 kernel calls      1.71 ms    1.78 ms     7.6%    1.05×      1.04–1.09        24 B         0 B
+  JS loop A/A         1.64 ms    1.69 ms     2.6%    1.00×      0.99–1.01         0 B         0 B
+
+sum(a * b), 16 elements: 32 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop             19.1 ns    19.3 ns     1.5%    1.00×                       16 B         0 B
+  compiled            51.6 ns    52.5 ns     2.2%    2.70×      2.70–2.73        80 B         0 B
+  dot kernel          17.9 ns    18.4 ns     1.7%    0.94×      0.94–0.96        16 B         0 B
+  JS loop A/A         19.0 ns    19.3 ns     2.0%    0.99×      0.99–1.01        16 B         0 B
+
+sum(a * b), 256 elements: 32 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop              246 ns     255 ns   344.8%    1.00×                       16 B         0 B
+  compiled            78.4 ns    80.7 ns     2.1%    0.32×     0.073–0.32        80 B         0 B
+  dot kernel          49.6 ns    50.4 ns     1.5%    0.20×     0.045–0.20        16 B         0 B
+  JS loop A/A          246 ns     256 ns   345.0%    1.00×      0.99–1.02        16 B         0 B
+  JS loop: the first 12 rounds ran near 1.13 µs, and the other 20 near 252 ns: 12 more warm-up rounds would leave the slower ones out
+  JS loop A/A: the first 11 rounds ran near 1.14 µs, and the other 21 near 252 ns: 11 more warm-up rounds would leave the slower ones out
+
+sum(a * b), 4096 elements: 32 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop             16.8 µs    17.2 µs     2.3%    1.00×                       15 B         0 B
+  compiled             869 ns     895 ns     2.5%   0.052×    0.051–0.052        80 B         0 B
+  dot kernel           839 ns     852 ns     1.5%   0.050×    0.049–0.050        16 B         0 B
+  JS loop A/A         16.7 µs    17.2 µs     1.8%    1.00×      0.99–1.01        15 B         0 B
+
+sum(a * b), 65536 elements: 32 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop              276 µs     281 µs     7.2%    1.00×                       13 B         0 B
+  compiled            12.6 µs    13.1 µs     3.1%   0.046×    0.045–0.046        79 B         0 B
+  dot kernel          12.3 µs    12.7 µs     2.9%   0.045×    0.044–0.045        15 B         0 B
+  JS loop A/A          276 µs     281 µs     7.5%    1.00×      0.99–1.01        13 B         0 B
+  the first 11 rounds of JS loop and JS loop A/A took 1.06× as long as the other 21, as when V8's code takes over in all of them: the ratios between them hold, and 11 more warm-up rounds would leave the slower ones out of the times
+
+sum(a * b), 1048576 elements: 32 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop              965 µs     975 µs     2.5%    1.00×                        0 B         0 B
+  compiled             269 µs     272 µs     2.7%    0.28×      0.28–0.28        67 B         0 B
+  dot kernel           269 µs     272 µs     2.0%    0.28×      0.28–0.28         3 B         0 B
+  JS loop A/A          964 µs     980 µs     2.1%    1.00×      1.00–1.01         0 B         0 B
+  dot kernel: two modes, 27 rounds near 272 µs and 5 near 296 µs

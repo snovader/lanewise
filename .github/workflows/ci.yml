@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+
+  pull_request:
+    branches:
+      - main
+
+# Read-only, unless a job asks for more
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref || github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      - name: Prepare dependencies
+        uses: ./.github/actions/prepare-node-dependencies
+
+      - name: Run format check
+        run: yarn format:check
+
+      - name: Run lint check
+        run: yarn lint:check
+
+      - name: Run type check
+        run: yarn typecheck
+
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      - name: Prepare Rust toolchain
+        uses: ./.github/actions/prepare-rust-toolchain
+        with:
+          cache-key: clippy
+
+      - name: Run formatting check
+        run: cargo fmt --all -- --check
+
+      - name: Run lint check
+        run: cargo clippy -p portable-simd-core --all-targets -- -D warnings
+
+      - name: Run lint check on the WebAssembly crate
+        run: cargo clippy -p portable-simd-wasm --target wasm32-unknown-unknown -- -D warnings
+
+  test:
+    name: Test (${{ matrix.os }}, Node ${{ matrix.node_version }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each platform that the package runs on: it reads the WASM module
+        # from a file URL, and the Rust tests run natively
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        # The oldest line that `engines` names, and the latest
+        node_version: ["24.x", "26.x"]
+        # Ubuntu tests each version, and the others the latest
+        exclude:
+          - os: macos-latest
+            node_version: "24.x"
+          - os: windows-latest
+            node_version: "24.x"
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      - name: Prepare Rust toolchain
+        uses: ./.github/actions/prepare-rust-toolchain
+
+      - name: Prepare dependencies
+        uses: ./.github/actions/prepare-node-dependencies
+        with:
+          node-version: ${{ matrix.node_version }}
+
+      # The tests load dist/portable_simd.wasm
+      - name: Build WebAssembly module
+        run: yarn build:wasm
+
+      - name: Run tests
+        run: yarn test
+
+      # Builds the package, and runs the same tests on the bundle that's
+      # published
+      - name: Run tests on the bundle
+        run: yarn test:dist
+
+  # The check for the main branch's ruleset to require. It passes when every
+  # job passed.
+  checks:
+    name: Checks
+    needs: [verify, rust, test]
+    # Runs after a failure too, since GitHub counts a skipped required check as
+    # passed
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if a job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1

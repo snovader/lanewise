@@ -1,0 +1,19 @@
+name: "Prepare Rust Toolchain"
+description: "Install the toolchain that rust-toolchain.toml names, and restore the build cache"
+
+inputs:
+  cache-key:
+    description: "What else the cached builds depend on, beside the runner and the lockfile"
+    required: false
+
+runs:
+  using: "composite"
+  steps:
+    # Installs the channel, target and components of rust-toolchain.toml
+    - name: Setup Rust toolchain
+      uses: actions-rust-lang/setup-rust-toolchain@v2
+      with:
+        # The action sets RUSTFLAGS to "-D warnings" otherwise, and any
+        # RUSTFLAGS replaces the simd128 flag of .cargo/config.toml
+        rustflags: ""
+        cache-key: ${{ inputs.cache-key }}

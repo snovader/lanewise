@@ -1,0 +1,57 @@
+{
+  "name": "portable-simd",
+  "version": "0.1.0",
+  "description": "Array expressions on Rust std::simd kernels compiled to WebAssembly",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "portable-simd-dist": "./dist/index.js",
+      "default": "./source/index.ts"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "bench": "node --no-strip-types --import @snovader/node-hooks/register benchmarks/expressions.ts",
+    "bench:width": "node --no-strip-types --import @snovader/node-hooks/register benchmarks/vector-width.ts",
+    "build": "rolldown -c && yarn build:wasm && tsc -p tsconfig.dist.json",
+    "build:wasm": "node scripts/build-wasm.ts",
+    "format:check": "oxfmt --check",
+    "format:write": "oxfmt",
+    "lint:check": "oxlint",
+    "lint:write": "oxlint --fix",
+    "prepack": "node scripts/require-yarn.ts && yarn build",
+    "test": "cargo test -p portable-simd-core && node --no-strip-types --import @snovader/node-hooks/register --enable-source-maps --test 'test/**/*.test.ts'",
+    "test:dist": "yarn build && NODE_OPTIONS=--conditions=portable-simd-dist yarn test",
+    "test:watch": "node --no-strip-types --import @snovader/node-hooks/register --enable-source-maps --test --watch 'test/**/*.test.ts'",
+    "typecheck": "tsrs -p . --fast"
+  },
+  "devDependencies": {
+    "@snovader/node-hooks": "^0.3.0",
+    "@snovader/oxc-config": "^0.5.0",
+    "@snovader/tsconfig": "^0.1.0",
+    "@types/node": "^26.6.11",
+    "benk": "github:snovader/benk#commit=44e3c51013b80e3bf149efcc7e5b600288e30448",
+    "fast-check": "^4.11.0",
+    "hypotes": "^0.3.1",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "rolldown": "^1.3.4",
+    "tsrs": "^7.1.0-beta",
+    "typescript": "^7.0.2"
+  },
+  "packageManager": "yarn@4.18.1"
+}

@@ -1,0 +1,10 @@
+[package]
+name = "portable-simd-core"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "std::simd array kernels and a chunked expression VM"
+
+[lib]
+name = "simd_core"

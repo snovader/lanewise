@@ -1,0 +1,89 @@
+Node v26.13.1, V8 14.6.202.34-node.40, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register. Process state: entry script from TypeScript source.
+Per call, of at least 31 interleaved rounds of 5 ms per variant after 10 warm-up rounds, in an order that rotates each variant through each position:
+the fastest and median round, the interquartile range as a share of the median, the ratio to the group's first variant by the statistic that the group leads with, a 95% interval of the median of the per-round ratios, and the bytes allocated on the heap and in array buffers outside it.
+(node:31943) ExperimentalWarning: vm.measureMemory is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+a * b + c, 512 elements, one set: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  wide                 124 ns     127 ns     2.8%    1.00×                       72 B         0 B
+  narrow               170 ns     173 ns     2.2%    1.37×      1.35–1.39        72 B         0 B
+  wide A/A             123 ns     126 ns     3.0%    0.99×      0.99–1.01        72 B         0 B
+
+a * b + c, 512 elements, 4 sets in turn: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  wide                 127 ns     130 ns     1.6%    1.00×                       72 B         0 B
+  narrow               174 ns     179 ns     1.7%    1.36×      1.37–1.39        72 B         0 B
+  wide A/A             127 ns     129 ns     1.5%    1.00×      0.99–1.01        72 B         0 B
+
+a * b + c, 1024 elements, one set: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  wide                 208 ns     217 ns     2.3%    1.00×                       72 B         0 B
+  narrow               309 ns     318 ns     1.7%    1.48×      1.45–1.49        72 B         0 B
+  wide A/A             209 ns     214 ns     2.1%    1.00×      0.98–1.00        72 B         0 B
+
+a * b + c, 1024 elements, 4 sets in turn: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  wide                 287 ns     294 ns     2.4%    1.00×                       72 B         0 B
+  narrow               324 ns     331 ns     1.7%    1.13×      1.12–1.13        72 B         0 B
+  wide A/A             286 ns     293 ns     2.7%    1.00×      0.99–1.01        72 B         0 B
+
+a * b + c, 2048 elements, one set: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  wide                 384 ns     392 ns     1.4%    1.00×                       72 B         0 B
+  narrow               592 ns     604 ns     2.2%    1.54×      1.53–1.55        72 B         0 B
+  wide A/A             387 ns     393 ns     2.3%    1.01×      0.99–1.01        72 B         0 B
+
+a * b + c, 2048 elements, 4 sets in turn: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  wide                 824 ns     841 ns     1.7%    1.00×                       72 B         0 B
+  narrow               735 ns     755 ns     1.8%    0.89×      0.89–0.90        72 B         0 B
+  wide A/A             822 ns     839 ns     1.9%    1.00×      0.99–1.01        72 B         0 B
+
+a * b + c, 4096 elements, one set: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  wide                 853 ns     876 ns     1.7%    1.00×                       72 B         0 B
+  narrow              1.15 µs    1.17 µs     1.4%    1.33×      1.33–1.34        72 B         0 B
+  wide A/A             856 ns     874 ns     1.9%    1.00×      0.99–1.01        72 B         0 B
+
+a * b + c, 4096 elements, 4 sets in turn: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  wide                1.56 µs    1.59 µs     2.5%    1.00×                       72 B         0 B
+  narrow              1.33 µs    1.36 µs     2.0%    0.85×      0.85–0.86        72 B         0 B
+  wide A/A            1.55 µs    1.59 µs     2.1%    1.00×      0.99–1.01        72 B         0 B
+
+a * b + c, 8192 elements, one set: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  wide                2.99 µs    3.07 µs     1.8%    1.00×                       72 B         0 B
+  narrow              2.55 µs    2.61 µs     2.1%    0.85×      0.85–0.86        72 B         0 B
+  wide A/A            2.99 µs    3.06 µs     2.9%    1.00×      0.99–1.01        72 B         0 B
+
+a * b + c, 8192 elements, 4 sets in turn: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  wide                3.02 µs    3.06 µs     2.4%    1.00×                       72 B         0 B
+  narrow              2.54 µs    2.56 µs     1.4%    0.83×      0.83–0.84        72 B         0 B
+  wide A/A            3.03 µs    3.07 µs     1.8%    1.00×      0.99–1.01        72 B         0 B
+
+a * b + c, 16384 elements, one set: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  wide                5.84 µs    5.94 µs     2.1%    1.00×                       72 B         0 B
+  narrow              4.86 µs    4.92 µs     1.5%    0.83×      0.83–0.84        72 B         0 B
+  wide A/A            5.84 µs    5.94 µs     2.0%    1.00×      0.99–1.01        72 B         0 B
+
+a * b + c, 16384 elements, 4 sets in turn: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  wide                5.86 µs    5.98 µs     2.0%    1.00×                       72 B         0 B
+  narrow              4.89 µs    4.98 µs     2.7%    0.84×      0.83–0.84        72 B         0 B
+  wide A/A            5.86 µs    5.98 µs     1.8%    1.00×      1.00–1.01        72 B         0 B
+
+a * b + c, 65536 elements, one set: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  wide                23.2 µs    23.8 µs     1.9%    1.00×                       72 B         0 B
+  narrow              19.1 µs    19.5 µs     1.3%    0.82×      0.82–0.82        72 B         0 B
+  wide A/A            23.3 µs    23.9 µs     1.3%    1.01×      0.99–1.01        72 B         0 B
+
+a * b + c, 65536 elements, 4 sets in turn: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  wide                23.9 µs    24.4 µs     3.5%    1.00×                       72 B         0 B
+  narrow              20.2 µs    20.8 µs     2.9%    0.85×      0.84–0.86        72 B         0 B
+  wide A/A            23.7 µs    24.5 µs     2.9%    0.99×      0.98–1.00        72 B         0 B

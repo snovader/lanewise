@@ -125,6 +125,12 @@ them: the author does.
   `wasm32-unknown-unknown` with `simd128`. `crates/wasm` exports `extern "C"`
   functions over linear-memory offsets, without wasm-bindgen, and keeps no logic
   of its own beyond the scratch buffers.
+- V8 compiles a WebAssembly function lazily, and whole, on its first call, so
+  what's inlined into an export is compiled on its first call even if the call
+  doesn't run it. `Program::run_with` is `#[inline(never)]`, one function per
+  element type and width, for that. Splitting the kernels' loops out too halved
+  first calls but slowed steady calls by up to 32%. Check a change of what's
+  inlined with `yarn bench:cold-start` and with the steady calls.
 - Each `unsafe` block has a `SAFETY` comment that says which invariant makes it
   sound.
 - For element-wise operations, wide vectors (8 v128 per loop iteration) are

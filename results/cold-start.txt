@@ -1,0 +1,22 @@
+yarn bench:cold-start --runs 20 --wasm <before> --wasm dist/lanewise.wasm, where [1] is main's module, built at b6a70cc, and [2] this change's, with Program::run_with a function of its own for each element type and width. The kernels' first call, unchanged, is the control.
+
+Node 26.13.1, V8 14.6.202.34-node.40, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register.
+20 fresh processes per module, in turn: the fastest, median and slowest, in µs.
+[1] /private/tmp/claude-501/s/904206307704/scratchpad/rec/before/lanewise.wasm
+[2] dist/lanewise.wasm
+
+                                [1] fastest  median  slowest  [2] fastest  median  slowest
+import                                  2474    2869    3727          2376    2831    4260
+Lanewise.load()                          943    1050    1908           804     917    1008
+4 f64 arrays of 16                       277     312     364           278     303     386
+first compile(): f64 a * b + c           728     804     923           731     781     917
+first run                               1575    1665    1850           303     325     346
+second run                              9.96    12.2    23.2          8.71    9.38    13.3
+first run of an f32 program             10.5    12.3    34.3           233     246     273
+second run of the f32 program           6.17    7.10    12.4          7.58    8.08    10.9
+first run of an i32 program             6.79    8.27    11.7           302     311     362
+second run of the i32 program           5.83    7.17    9.46          7.00    7.75    9.04
+first run on 8192 f64, narrow           16.7    17.7    26.5           222     230     242
+second run on them                      14.5    14.9    20.0          15.2    15.5    24.4
+first kernel call: f64 add               136     149     185           132     138     172
+second kernel call                      4.83    5.23    6.92          4.71    5.02    10.5

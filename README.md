@@ -144,7 +144,8 @@ wide. A negative number or NaN throws a `RangeError`.
 - Bytecode names its element type, and is validated once, by `vm_compile`: its
   registers, that each opcode is of the type's family, each shift's count, and
   that an `i32` program's constants are exact. One `vm_run` runs a program of
-  any type. Running needs no further validation.
+  any type, through a function of its own for each element type and width.
+  Running needs no further validation.
 
 ## Commands
 
@@ -164,6 +165,7 @@ yarn format:check  # oxfmt
 yarn bench         # benk: expressions against JS loops; benk's options follow
 yarn bench:overhead # benk: loading, arrays, compiling, and calls on short arrays
 yarn bench:width   # benk: wide against narrow vectors
+yarn bench:cold-start # first calls, each in fresh processes; --runs, --wasm
 ```
 
 oxlint and oxfmt use the shared configurations of `@snovader/oxc-config`, and
@@ -204,7 +206,11 @@ library's times don't depend on V8's tiers.
   and a reduction's 31 ns, where a kernel's takes 13–17 ns and a JS loop's 5–8
   ns. A compiled `a * b + c` beats its JS loop from 24 elements, and the longer
   expression and `sum(a * b)` from between 32 and 48. The calls on 1 to 128
-  elements are in [results/overhead.txt](results/overhead.txt).
+  elements are in [results/overhead.txt](results/overhead.txt). They predate the
+  split of the VM by element type and width, which made a compiled `a * b + c`
+  2–4% slower, a reduction 6% slower at one element and up to 2% at more, and
+  left the longer expression within 3%, by the comparison of both builds in one
+  process in [results/vm-split-calls.txt](results/vm-split-calls.txt).
 - **Throughput.** From 256 elements, compiled `a * b + c` runs 2.3–4.5× faster
   than JS's Turbofan loop, and sums 3.5–3.8× faster. `sqrt` limits the longer
   expression to 1.3–1.6×.
@@ -220,6 +226,14 @@ library's times don't depend on V8's tiers.
   [results/vector-width.txt](results/vector-width.txt). Sums always use 8
   independent accumulators: with 1, the add latency limited them to 0.44 ns per
   element.
+- **First calls.** V8 compiles each WebAssembly function on its first call. In a
+  fresh process, the first run of a compiled program took 0.33 ms, most of it
+  compiling the VM's code for its element type and width. Each other element
+  type or width costs 0.23–0.31 ms on its first run, and the first call of a
+  kernel 0.14 ms. Before the VM was split by type and width, a first run took
+  1.7 ms. Loading an instance takes about 0.9 ms and the first `compile()` 0.8
+  ms. The medians of 20 processes are in
+  [results/cold-start.txt](results/cold-start.txt).
 - **Detached buffers.** Growing the library's memory detaches its old buffer,
   which in Node 26 makes V8 check typed arrays for detachment in the rest of the
   process. The JS loops above ran with that, as they would in an application

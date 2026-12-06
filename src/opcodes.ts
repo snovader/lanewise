@@ -22,9 +22,11 @@ export const Opcode = {
 
 export type Opcode = (typeof Opcode)[keyof typeof Opcode];
 
-export const OPCODE_NAMES: readonly string[] = Object.keys(Opcode).map((name) => name.toLowerCase());
+export const OPCODE_NAMES: readonly string[] = Object.keys(Opcode).map(name =>
+    name.toLowerCase()
+);
 
-const STATUS_MESSAGES: Readonly<Record<number, string>> = {
+const STATUS_MESSAGES: Record<number, string> = {
     1: 'unsupported program version',
     2: 'truncated program',
     3: 'too many registers',
@@ -39,6 +41,8 @@ const STATUS_MESSAGES: Readonly<Record<number, string>> = {
 /** Throws for a non-zero status from the WASM module. */
 export function checkStatus(status: number, what: string): void {
     if (status !== 0) {
-        throw new Error(`${what}: ${STATUS_MESSAGES[status] ?? `status ${status}`}`);
+        throw new Error(
+            `${what}: ${STATUS_MESSAGES[status] ?? `status ${status}`}`
+        );
     }
 }

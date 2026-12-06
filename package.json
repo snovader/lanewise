@@ -16,12 +16,22 @@
   },
   "scripts": {
     "build": "sh scripts/build.sh",
-    "test": "cargo test -p portable-simd-core && node --test test/",
-    "typecheck": "tsc",
-    "bench": "node bench/bench.ts"
+    "bench": "node bench/bench.ts",
+    "format:check": "oxfmt --check",
+    "format:write": "oxfmt",
+    "lint:check": "oxlint",
+    "lint:write": "oxlint --fix",
+    "test": "cargo test -p portable-simd-core && node --test 'test/**/*.test.ts'",
+    "typecheck": "tsrs -p . --fast"
   },
   "devDependencies": {
+    "@snovader/oxc-config": "^0.5.0",
+    "@snovader/tsconfig": "^0.1.0",
     "@types/node": "^26.6.11",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "tsrs": "^7.1.0-beta",
     "typescript": "^7.0.2"
-  }
+  },
+  "packageManager": "yarn@4.18.1"
 }

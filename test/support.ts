@@ -3,7 +3,22 @@
 
 import type { DType } from '../src/index.ts';
 
-export const SPECIAL = [0, -0, 1, -1, 1.5, -2.25, NaN, Infinity, -Infinity, 5e-324, 1e308, -1e-310, 3, 0.1];
+export const SPECIAL = [
+    0,
+    -0,
+    1,
+    -1,
+    1.5,
+    -2.25,
+    Number.NaN,
+    Infinity,
+    -Infinity,
+    5e-324,
+    1e308,
+    -1e-310,
+    3,
+    0.1
+];
 
 export function xorshift(seed: number): () => number {
     let s = seed >>> 0 || 1;
@@ -19,7 +34,9 @@ export function xorshift(seed: number): () => number {
 export function testData(length: number, seed: number): number[] {
     const rand = xorshift(seed);
     return Array.from({ length }, (_, i) =>
-        i % 5 === 0 ? SPECIAL[Math.floor(rand() * SPECIAL.length)]! : (rand() - 0.5) * 8 + rand() * 2 ** -30
+        i % 5 === 0
+            ? SPECIAL[Math.floor(rand() * SPECIAL.length)]
+            : (rand() - 0.5) * 8 + rand() * 2 ** -30
     );
 }
 
@@ -97,32 +114,38 @@ export class ScalarExpr implements Arith<ScalarExpr> {
     }
 
     #with(value: number): ScalarExpr {
-        return new ScalarExpr(value, this.#round === Math.fround ? 'f32' : 'f64');
+        return new ScalarExpr(
+            value,
+            this.#round === Math.fround ? 'f32' : 'f64'
+        );
     }
 }
 
 type Recipe = <T extends Arith<T>>(inputs: T[]) => T;
 
-const CONSTANTS = [0, -0, 0.5, 2, -3.75, 1e-3, NaN, Infinity];
+const CONSTANTS = [0, -0, 0.5, 2, -3.75, 1e-3, Number.NaN, Infinity];
 
 /**
- * A random expression over `nInputs` inputs as a recipe, so that the same
- * expression can be built from Exprs and from ScalarExprs. Subexpressions
+ * A random expression as a recipe over any number of inputs, so that the
+ * same expression can be built from Exprs and from ScalarExprs. Subexpressions
  * are reused, so products feeding adds sometimes have a second use.
  */
-export function randomRecipe(seed: number, nInputs: number, size: number): Recipe {
+export function randomRecipe(seed: number, size: number): Recipe {
     const rand = xorshift(seed);
     const choices: number[] = Array.from({ length: size * 4 }, () => rand());
     return <T extends Arith<T>>(inputs: T[]): T => {
         let k = 0;
-        const next = (): number => choices[k++ % choices.length]!;
+        const next = (): number => choices[k++ % choices.length];
         const pool: T[] = [...inputs];
-        const pick = (): T => pool[Math.floor(next() * pool.length)]!;
-        const operand = (): T | number => (next() < 0.2 ? CONSTANTS[Math.floor(next() * CONSTANTS.length)]! : pick());
+        const pick = (): T => pool[Math.floor(next() * pool.length)];
+        const operand = (): T | number =>
+            next() < 0.2
+                ? CONSTANTS[Math.floor(next() * CONSTANTS.length)]
+                : pick();
         for (let i = 0; i < size; i++) {
             const x = pick();
             const choice = Math.floor(next() * 11);
-            const ops: (() => T)[] = [
+            const ops: Array<() => T> = [
                 () => x.add(operand()),
                 () => x.sub(operand()),
                 () => x.mul(operand()),
@@ -135,9 +158,9 @@ export function randomRecipe(seed: number, nInputs: number, size: number): Recip
                 () => x.mulAdd(operand(), operand()),
                 () => x.mulSub(operand(), operand())
             ];
-            pool.push(ops[choice]!());
+            pool.push(ops[choice]());
         }
-        return pool[pool.length - 1]!;
+        return pool[pool.length - 1];
     };
 }
 
@@ -146,11 +169,17 @@ export function sameNumber(x: number, y: number): boolean {
     return Object.is(x, y) || (Number.isNaN(x) && Number.isNaN(y));
 }
 
-export function firstMismatch(actual: ArrayLike<number>, expected: ArrayLike<number>): string | null {
-    if (actual.length !== expected.length) return `length ${actual.length} != ${expected.length}`;
+export function firstMismatch(
+    actual: ArrayLike<number>,
+    expected: ArrayLike<number>
+): string | null {
+    if (actual.length !== expected.length) {
+        return `length ${actual.length} != ${expected.length}`;
+    }
     for (let i = 0; i < actual.length; i++) {
-        if (!sameNumber(actual[i]!, expected[i]!)) return `element ${i}: ${actual[i]} != ${expected[i]}`;
+        if (!sameNumber(actual[i], expected[i])) {
+            return `element ${i}: ${actual[i]} != ${expected[i]}`;
+        }
     }
     return null;
 }
-

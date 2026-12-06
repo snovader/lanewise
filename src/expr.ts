@@ -6,9 +6,14 @@ export type UnaryOp = 'neg' | 'abs' | 'sqrt';
 export type BinaryOp = 'add' | 'sub' | 'mul' | 'div' | 'min' | 'max';
 
 export type Node =
-    | { readonly kind: 'input'; readonly id: number; readonly index: number }
-    | { readonly kind: 'const'; readonly id: number; readonly value: number }
-    | { readonly kind: 'op'; readonly id: number; readonly op: UnaryOp | BinaryOp; readonly args: readonly Node[] };
+    | { kind: 'input'; id: number; index: number }
+    | { kind: 'const'; id: number; value: number }
+    | {
+          kind: 'op';
+          id: number;
+          op: UnaryOp | BinaryOp;
+          args: Node[];
+      };
 
 export type OpNode = Extract<Node, { kind: 'op' }>;
 
@@ -23,39 +28,52 @@ export type Operand = Expr | number;
 export class Graph {
     readonly dtype: DType;
     readonly #nodes = new Map<string, Node>();
-    #round: (x: number) => number;
+    readonly #round: (x: number) => number;
 
     constructor(dtype: DType) {
         this.dtype = dtype;
-        this.#round = dtype === 'f32' ? Math.fround : (x) => x;
+        this.#round = dtype === 'f32' ? Math.fround : x => x;
     }
 
     input(index: number): Expr {
-        return new Expr(this, this.#intern(`i${index}`, (id) => ({ kind: 'input', id, index })));
+        return new Expr(
+            this,
+            this.#intern(`i${index}`, id => ({ kind: 'input', id, index }))
+        );
     }
 
     constant(value: number): Expr {
         return new Expr(this, this.#constantNode(value));
     }
 
-    apply(op: UnaryOp | BinaryOp, args: readonly Node[]): Expr {
+    apply(op: UnaryOp | BinaryOp, args: Node[]): Expr {
         return new Expr(this, this.#opNode(op, args));
     }
 
     nodeOf(operand: Operand): Node {
-        if (typeof operand === 'number') return this.#constantNode(operand);
-        if (operand.graph !== this) throw new Error('cannot mix expressions from different compile() calls');
+        if (typeof operand === 'number') {
+            return this.#constantNode(operand);
+        }
+        if (operand.graph !== this) {
+            throw new Error(
+                'cannot mix expressions from different compile() calls'
+            );
+        }
         return operand.node;
     }
 
     #constantNode(value: number): Node {
         const rounded = this.#round(value);
-        return this.#intern(`c${constantKey(rounded)}`, (id) => ({ kind: 'const', id, value: rounded }));
+        return this.#intern(`c${constantKey(rounded)}`, id => ({
+            kind: 'const',
+            id,
+            value: rounded
+        }));
     }
 
-    #opNode(op: UnaryOp | BinaryOp, args: readonly Node[]): Node {
-        const key = `${op}(${args.map((arg) => arg.id).join(',')})`;
-        return this.#intern(key, (id) => ({ kind: 'op', id, op, args }));
+    #opNode(op: UnaryOp | BinaryOp, args: Node[]): Node {
+        const key = `${op}(${args.map(arg => arg.id).join(',')})`;
+        return this.#intern(key, id => ({ kind: 'op', id, op, args }));
     }
 
     #intern(key: string, make: (id: number) => Node): Node {

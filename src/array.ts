@@ -3,9 +3,11 @@
 import type { Heap } from './heap.ts';
 
 export type DType = 'f64' | 'f32';
-export type TypedArrayOf<D extends DType> = D extends 'f64' ? Float64Array : Float32Array;
+export type TypedArrayOf<D extends DType> = D extends 'f64'
+    ? Float64Array
+    : Float32Array;
 
-const BYTES: Readonly<Record<DType, number>> = { f64: 8, f32: 4 };
+const BYTES: Record<DType, number> = { f64: 8, f32: 4 };
 
 interface Allocation {
     heap: Heap;
@@ -29,7 +31,9 @@ export class SimdArray<D extends DType = DType> {
 
     /** @internal Use `PortableSimd.f64`, `f32` or `from`. */
     constructor(heap: Heap, dtype: D, length: number) {
-        if (!Number.isSafeInteger(length) || length < 0) throw new RangeError(`invalid length ${length}`);
+        if (!Number.isSafeInteger(length) || length < 0) {
+            throw new RangeError(`invalid length ${length}`);
+        }
         const bytes = length * BYTES[dtype];
         this.dtype = dtype;
         this.length = length;
@@ -78,7 +82,9 @@ export class SimdArray<D extends DType = DType> {
     }
 
     free(): void {
-        if (this.#allocation === null) return;
+        if (this.#allocation === null) {
+            return;
+        }
         registry.unregister(this);
         release(this.#allocation);
         this.#allocation = null;
@@ -90,7 +96,9 @@ export class SimdArray<D extends DType = DType> {
     }
 
     #live(): Allocation {
-        if (this.#allocation === null) throw new Error('SimdArray used after free()');
+        if (this.#allocation === null) {
+            throw new Error('SimdArray used after free()');
+        }
         return this.#allocation;
     }
 }
@@ -99,8 +107,16 @@ export function bytesPerElement(dtype: DType): number {
     return BYTES[dtype];
 }
 
-function makeView<D extends DType>(dtype: D, buffer: ArrayBuffer, ptr: number, length: number): TypedArrayOf<D> {
-    const view = dtype === 'f64' ? new Float64Array(buffer, ptr, length) : new Float32Array(buffer, ptr, length);
+function makeView<D extends DType>(
+    dtype: D,
+    buffer: ArrayBuffer,
+    ptr: number,
+    length: number
+): TypedArrayOf<D> {
+    const view =
+        dtype === 'f64'
+            ? new Float64Array(buffer, ptr, length)
+            : new Float32Array(buffer, ptr, length);
     return view as TypedArrayOf<D>;
 }
 

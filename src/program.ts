@@ -29,13 +29,19 @@ abstract class CompiledProgram<D extends DType> {
     readonly dtype: D;
     readonly inputs: number;
     /** The instructions, one per line, for inspection. */
-    readonly listing: readonly string[];
+    readonly listing: string[];
     readonly #nArgs: number;
     readonly #nAccs: number;
     readonly #block: number;
     #resources: Resources | null;
 
-    constructor(heap: Heap, dtype: D, inputs: number, bytecode: Bytecode, options: ProgramOptions) {
+    constructor(
+        heap: Heap,
+        dtype: D,
+        inputs: number,
+        bytecode: Bytecode,
+        options: ProgramOptions
+    ) {
         this.dtype = dtype;
         this.inputs = inputs;
         this.listing = bytecode.listing;
@@ -47,7 +53,9 @@ abstract class CompiledProgram<D extends DType> {
     }
 
     free(): void {
-        if (this.#resources === null) return;
+        if (this.#resources === null) {
+            return;
+        }
         registry.unregister(this);
         release(this.#resources);
         this.#resources = null;
@@ -61,46 +69,83 @@ abstract class CompiledProgram<D extends DType> {
      * Runs over `inputs` and `out` (null for a reduction); returns the first
      * accumulator, or NaN without one.
      */
-    protected execute(inputs: readonly SimdArray<D>[], out: SimdArray<D> | null): number {
+    protected execute(
+        inputs: Array<SimdArray<D>>,
+        out: SimdArray<D> | null
+    ): number {
         const resources = this.#resources;
-        if (resources === null) throw new Error('program used after free()');
-        if (inputs.length !== this.inputs) throw new TypeError(`expected ${this.inputs} inputs, got ${inputs.length}`);
+        if (resources === null) {
+            throw new Error('program used after free()');
+        }
+        if (inputs.length !== this.inputs) {
+            throw new TypeError(
+                `expected ${this.inputs} inputs, got ${inputs.length}`
+            );
+        }
 
         const { heap, handle, buffer } = resources;
-        const len = inputs[0]!.length;
+        const len = inputs[0].length;
         const words = heap.u32();
         const first = buffer >>> 2;
-        for (let i = 0; i < inputs.length; i++) words[first + i] = this.#pointerOf(inputs[i]!, len);
-        if (out !== null) words[first + inputs.length] = this.#pointerOf(out, len);
+        for (let i = 0; i < inputs.length; i++) {
+            words[first + i] = this.#pointerOf(inputs[i], len);
+        }
+        if (out !== null) {
+            words[first + inputs.length] = this.#pointerOf(out, len);
+        }
 
         const accs = buffer + accumulatorOffset(this.#nArgs);
-        const run = this.dtype === 'f64' ? heap.exports.vm_run_f64 : heap.exports.vm_run_f32;
-        checkStatus(run(handle, buffer, this.#nArgs, len, this.#block, accs, this.#nAccs), 'program failed');
-        return this.#nAccs > 0 ? heap.f64()[accs >>> 3]! : NaN;
+        const run =
+            this.dtype === 'f64'
+                ? heap.exports.vm_run_f64
+                : heap.exports.vm_run_f32;
+        checkStatus(
+            run(
+                handle,
+                buffer,
+                this.#nArgs,
+                len,
+                this.#block,
+                accs,
+                this.#nAccs
+            ),
+            'program failed'
+        );
+        return this.#nAccs > 0 ? heap.f64()[accs >>> 3] : Number.NaN;
     }
 
     #pointerOf(array: SimdArray<D>, len: number): number {
-        if (array.dtype !== this.dtype) throw new TypeError(`a ${array.dtype} array passed to a ${this.dtype} program`);
-        if (array.length !== len) throw new RangeError(`length mismatch: ${len} and ${array.length}`);
+        if (array.dtype !== this.dtype) {
+            throw new TypeError(
+                `a ${array.dtype} array passed to a ${this.dtype} program`
+            );
+        }
+        if (array.length !== len) {
+            throw new RangeError(`length mismatch: ${len} and ${array.length}`);
+        }
         return array.pointer;
     }
 }
 
 /** A compiled element-wise expression. */
-export class ElementwiseProgram<D extends DType = DType> extends CompiledProgram<D> {
+export class ElementwiseProgram<
+    D extends DType = DType
+> extends CompiledProgram<D> {
     /**
      * Evaluates the expression on `inputs` into `out`; all arrays must have
      * the program's element type and one length. `out` may be one of the
      * inputs.
      */
-    run(out: SimdArray<D>, ...inputs: SimdArray<D>[]): void {
+    run(out: SimdArray<D>, ...inputs: Array<SimdArray<D>>): void {
         this.execute(inputs, out);
     }
 }
 
 /** A compiled sum over an expression. */
-export class ReductionProgram<D extends DType = DType> extends CompiledProgram<D> {
-    run(...inputs: SimdArray<D>[]): number {
+export class ReductionProgram<
+    D extends DType = DType
+> extends CompiledProgram<D> {
+    run(...inputs: Array<SimdArray<D>>): number {
         return this.execute(inputs, null);
     }
 }
@@ -115,7 +160,9 @@ function createResources(heap: Heap, bytecode: Bytecode): Resources {
     heap.u32().set(code, codePtr >>> 2);
     const handle = heap.exports.vm_compile(codePtr, code.length) >>> 0;
     heap.free(codePtr, code.byteLength);
-    if (handle === 0) checkStatus(heap.exports.vm_last_error(), 'invalid program');
+    if (handle === 0) {
+        checkStatus(heap.exports.vm_last_error(), 'invalid program');
+    }
 
     const bytes = accumulatorOffset(bytecode.nArgs) + 8 * bytecode.nAccs;
     return { heap, handle, buffer: heap.alloc(bytes), bytes };

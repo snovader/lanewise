@@ -3,14 +3,22 @@
 import { SimdArray, type DType } from './array.ts';
 import { compileGraph } from './compiler.ts';
 import { Expr, Graph, Reduction } from './expr.ts';
-import { Heap, instantiate, type Exports, type WasmSource } from './heap.ts';
-import { Opcode, checkStatus } from './opcodes.ts';
-import { ElementwiseProgram, ReductionProgram, type ProgramOptions } from './program.ts';
+import { instantiate, Heap, type Exports, type WasmSource } from './heap.ts';
+import { checkStatus, Opcode } from './opcodes.ts';
+import {
+    ElementwiseProgram,
+    ReductionProgram,
+    type ProgramOptions
+} from './program.ts';
 
 export { SimdArray, type DType, type TypedArrayOf } from './array.ts';
 export { Expr, Reduction, type Operand } from './expr.ts';
 export type { Exports, WasmSource } from './heap.ts';
-export { ElementwiseProgram, ReductionProgram, type ProgramOptions } from './program.ts';
+export {
+    ElementwiseProgram,
+    ReductionProgram,
+    type ProgramOptions
+} from './program.ts';
 
 export interface LoadOptions {
     /** The WASM module; defaults to dist/portable_simd.wasm next to src/. */
@@ -25,7 +33,9 @@ export interface CompileOptions<D extends DType> extends ProgramOptions {
 }
 
 type Build<R extends Expr | Reduction> = (...inputs: Expr[]) => R;
-type ProgramFor<R, D extends DType> = R extends Reduction ? ReductionProgram<D> : ElementwiseProgram<D>;
+type ProgramFor<R, D extends DType> = R extends Reduction
+    ? ReductionProgram<D>
+    : ElementwiseProgram<D>;
 
 /**
  * One WASM instance with its own linear memory. Arrays and programs belong
@@ -57,7 +67,10 @@ export class PortableSimd {
      * Copies `values` into a new array; the element type defaults to `f32`
      * for a Float32Array and `f64` otherwise.
      */
-    from<D extends DType = 'f64'>(values: ArrayLike<number>, dtype?: D): SimdArray<D> {
+    from<D extends DType = 'f64'>(
+        values: ArrayLike<number>,
+        dtype?: D
+    ): SimdArray<D> {
         const type = dtype ?? (values instanceof Float32Array ? 'f32' : 'f64');
         return new SimdArray(this.#heap, type as D, values.length).set(values);
     }
@@ -79,44 +92,83 @@ export class PortableSimd {
         const dtype = (options.dtype ?? 'f64') as D;
         const inputs = options.inputs ?? build.length;
         if (!Number.isInteger(inputs) || inputs < 1) {
-            throw new TypeError('an expression needs at least one input; pass options.inputs for rest parameters');
+            throw new TypeError(
+                'an expression needs at least one input; pass options.inputs for rest parameters'
+            );
         }
 
         const graph = new Graph(dtype);
-        const result = build(...Array.from({ length: inputs }, (_, i) => graph.input(i)));
-        if (!(result instanceof Expr || result instanceof Reduction) || result.graph !== graph) {
-            throw new TypeError('the callback must return an expression built from its inputs');
+        const result = build(
+            ...Array.from({ length: inputs }, (_, i) => graph.input(i))
+        );
+        if (
+            !(result instanceof Expr || result instanceof Reduction) ||
+            result.graph !== graph
+        ) {
+            throw new TypeError(
+                'the callback must return an expression built from its inputs'
+            );
         }
 
         const reduction = result instanceof Reduction;
         const bytecode = compileGraph(result.node, inputs, reduction);
         const Program = reduction ? ReductionProgram : ElementwiseProgram;
-        return new Program(this.#heap, dtype, inputs, bytecode, options) as ProgramFor<R, D>;
+        return new Program(
+            this.#heap,
+            dtype,
+            inputs,
+            bytecode,
+            options
+        ) as ProgramFor<R, D>;
     }
 
     // Single kernels, without the VM's per-call setup.
 
-    add<D extends DType>(out: SimdArray<D>, a: SimdArray<D>, b: SimdArray<D>): void {
+    add<D extends DType>(
+        out: SimdArray<D>,
+        a: SimdArray<D>,
+        b: SimdArray<D>
+    ): void {
         this.#binary(Opcode.Add, out, a, b);
     }
 
-    sub<D extends DType>(out: SimdArray<D>, a: SimdArray<D>, b: SimdArray<D>): void {
+    sub<D extends DType>(
+        out: SimdArray<D>,
+        a: SimdArray<D>,
+        b: SimdArray<D>
+    ): void {
         this.#binary(Opcode.Sub, out, a, b);
     }
 
-    mul<D extends DType>(out: SimdArray<D>, a: SimdArray<D>, b: SimdArray<D>): void {
+    mul<D extends DType>(
+        out: SimdArray<D>,
+        a: SimdArray<D>,
+        b: SimdArray<D>
+    ): void {
         this.#binary(Opcode.Mul, out, a, b);
     }
 
-    div<D extends DType>(out: SimdArray<D>, a: SimdArray<D>, b: SimdArray<D>): void {
+    div<D extends DType>(
+        out: SimdArray<D>,
+        a: SimdArray<D>,
+        b: SimdArray<D>
+    ): void {
         this.#binary(Opcode.Div, out, a, b);
     }
 
-    min<D extends DType>(out: SimdArray<D>, a: SimdArray<D>, b: SimdArray<D>): void {
+    min<D extends DType>(
+        out: SimdArray<D>,
+        a: SimdArray<D>,
+        b: SimdArray<D>
+    ): void {
         this.#binary(Opcode.Min, out, a, b);
     }
 
-    max<D extends DType>(out: SimdArray<D>, a: SimdArray<D>, b: SimdArray<D>): void {
+    max<D extends DType>(
+        out: SimdArray<D>,
+        a: SimdArray<D>,
+        b: SimdArray<D>
+    ): void {
         this.#binary(Opcode.Max, out, a, b);
     }
 
@@ -133,26 +185,40 @@ export class PortableSimd {
     }
 
     /** `out = a * b + c`, rounded twice like the JS expression. */
-    mulAdd<D extends DType>(out: SimdArray<D>, a: SimdArray<D>, b: SimdArray<D>, c: SimdArray<D>): void {
+    mulAdd<D extends DType>(
+        out: SimdArray<D>,
+        a: SimdArray<D>,
+        b: SimdArray<D>,
+        c: SimdArray<D>
+    ): void {
         this.#ternary(Opcode.MulAdd, out, a, b, c);
     }
 
     /** `out = a * b - c`, rounded twice like the JS expression. */
-    mulSub<D extends DType>(out: SimdArray<D>, a: SimdArray<D>, b: SimdArray<D>, c: SimdArray<D>): void {
+    mulSub<D extends DType>(
+        out: SimdArray<D>,
+        a: SimdArray<D>,
+        b: SimdArray<D>,
+        c: SimdArray<D>
+    ): void {
         this.#ternary(Opcode.MulSub, out, a, b, c);
     }
 
     /** The sum of `a`, accumulated per vector lane. */
     sum(a: SimdArray): number {
         const x = this.#heap.exports;
-        return a.dtype === 'f64' ? x.sum_f64(a.pointer, a.length) : x.sum_f32(a.pointer, a.length);
+        return a.dtype === 'f64'
+            ? x.sum_f64(a.pointer, a.length)
+            : x.sum_f32(a.pointer, a.length);
     }
 
     /** `sum(a * b)`, accumulated per vector lane, without FMA. */
     dot<D extends DType>(a: SimdArray<D>, b: SimdArray<D>): number {
         const len = sameShape(a, b);
         const x = this.#heap.exports;
-        return a.dtype === 'f64' ? x.dot_f64(a.pointer, b.pointer, len) : x.dot_f32(a.pointer, b.pointer, len);
+        return a.dtype === 'f64'
+            ? x.dot_f64(a.pointer, b.pointer, len)
+            : x.dot_f32(a.pointer, b.pointer, len);
     }
 
     /**
@@ -164,31 +230,67 @@ export class PortableSimd {
         this.#heap.exports.set_wide_limit_bytes(bytes);
     }
 
-    #unary<D extends DType>(op: Opcode, out: SimdArray<D>, a: SimdArray<D>): void {
+    #unary<D extends DType>(
+        op: Opcode,
+        out: SimdArray<D>,
+        a: SimdArray<D>
+    ): void {
         const len = sameShape(out, a);
-        const kernel = out.dtype === 'f64' ? this.#heap.exports.unary_f64 : this.#heap.exports.unary_f32;
+        const kernel =
+            out.dtype === 'f64'
+                ? this.#heap.exports.unary_f64
+                : this.#heap.exports.unary_f32;
         checkStatus(kernel(op, out.pointer, a.pointer, len), 'kernel failed');
     }
 
-    #binary<D extends DType>(op: Opcode, out: SimdArray<D>, a: SimdArray<D>, b: SimdArray<D>): void {
+    #binary<D extends DType>(
+        op: Opcode,
+        out: SimdArray<D>,
+        a: SimdArray<D>,
+        b: SimdArray<D>
+    ): void {
         const len = sameShape(out, a, b);
-        const kernel = out.dtype === 'f64' ? this.#heap.exports.binary_f64 : this.#heap.exports.binary_f32;
-        checkStatus(kernel(op, out.pointer, a.pointer, b.pointer, len), 'kernel failed');
+        const kernel =
+            out.dtype === 'f64'
+                ? this.#heap.exports.binary_f64
+                : this.#heap.exports.binary_f32;
+        checkStatus(
+            kernel(op, out.pointer, a.pointer, b.pointer, len),
+            'kernel failed'
+        );
     }
 
-    #ternary<D extends DType>(op: Opcode, out: SimdArray<D>, a: SimdArray<D>, b: SimdArray<D>, c: SimdArray<D>): void {
+    #ternary<D extends DType>(
+        op: Opcode,
+        out: SimdArray<D>,
+        a: SimdArray<D>,
+        b: SimdArray<D>,
+        c: SimdArray<D>
+    ): void {
         const len = sameShape(out, a, b, c);
-        const kernel = out.dtype === 'f64' ? this.#heap.exports.ternary_f64 : this.#heap.exports.ternary_f32;
-        checkStatus(kernel(op, out.pointer, a.pointer, b.pointer, c.pointer, len), 'kernel failed');
+        const kernel =
+            out.dtype === 'f64'
+                ? this.#heap.exports.ternary_f64
+                : this.#heap.exports.ternary_f32;
+        checkStatus(
+            kernel(op, out.pointer, a.pointer, b.pointer, c.pointer, len),
+            'kernel failed'
+        );
     }
 }
 
 /** Checks that arrays share an element type and length; returns the length. */
 function sameShape(first: SimdArray, ...rest: SimdArray[]): number {
     for (const array of rest) {
-        if (array.dtype !== first.dtype) throw new TypeError(`mixed element types: ${first.dtype} and ${array.dtype}`);
+        if (array.dtype !== first.dtype) {
+            throw new TypeError(
+                `mixed element types: ${first.dtype} and ${array.dtype}`
+            );
+        }
         if (array.length !== first.length) {
-            throw new RangeError(`length mismatch: ${first.length} and ${array.length}`);
+            throw new RangeError(
+                `length mismatch: ${first.length} and ${array.length}`
+            );
         }
     }
     return first.length;

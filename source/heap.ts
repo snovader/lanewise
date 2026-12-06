@@ -159,28 +159,40 @@ export class Heap {
 
     /** The whole memory as 32-bit words, valid until the memory grows. */
     u32(): Uint32Array {
-        this.#refresh();
+        if (this.#detached()) {
+            this.#refresh();
+        }
         return this.#u32;
     }
 
     /** The whole memory as f64 elements, valid until the memory grows. */
     f64(): Float64Array {
-        this.#refresh();
+        if (this.#detached()) {
+            this.#refresh();
+        }
         return this.#f64;
     }
 
     /** The current memory buffer, detached when the memory grows. */
     buffer(): ArrayBuffer {
-        this.#refresh();
+        if (this.#detached()) {
+            this.#refresh();
+        }
         return this.#buffer;
     }
 
-    // Reading memory.buffer is an API call that costs about 10 ns; a view of
-    // the whole (never empty) memory has length 0 only once growth detached it.
+    /**
+     * Reading memory.buffer is an API call that costs about 10 ns; a view of
+     * the whole (never empty) memory has length 0 only once growth detached
+     * it. The accessors test this themselves and call `#refresh()` only then,
+     * so that V8 doesn't inline its rarely run body into each caller, where
+     * it took inlining budget from a program's checks.
+     */
+    #detached(): boolean {
+        return this.#u32.length === 0;
+    }
+
     #refresh(): void {
-        if (this.#u32.length > 0) {
-            return;
-        }
         const buffer = this.exports.memory.buffer;
         this.#buffer = buffer;
         this.#u32 = new Uint32Array(buffer);

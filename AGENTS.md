@@ -141,6 +141,14 @@ them: the author does.
   copies, allocations, loops, conversions, and repeated computation. A call's
   overhead in JS counts as much as its loop in WebAssembly: at 16 elements, a
   compiled program's call costs more than a JS loop's whole work.
+- Keep a call's path in JS small, as V8 compiles it. V8 inlines about 920 bytes
+  of bytecode into an optimized function, and what doesn't fit stays a call:
+  throw from functions of their own, take a view of memory once per call, and
+  give each count of arguments a function of its own, as `program.ts` does for
+  `run`. A rest array costs nothing while it's only read at constant indices;
+  passing it on, or a loop's variable index, allocates it on every call. Check a
+  change with the heap column of `yarn bench:overhead`, and with
+  `--trace-turbo-inlining`.
 - Benchmarks run on benk, which interleaves and rotates the variants and adds an
   A/A copy. Each JS loop is a `compiledCopy()`, with type feedback of its own,
   and takes its arrays as parameters. Each variant takes its inputs in turn with
@@ -278,8 +286,8 @@ them: the author does.
   published on GitHub, whose tag names the version in `package.json`, as
   `v1.2.3`. It runs CI on the tag first, and publishes from the `npm`
   environment with npm's trusted publishing.
-- `yarn bench` and `yarn bench:width` run the benchmarks, with benk's options
-  after them, such as `--sample-ms 5` or `--filter`.
+- `yarn bench`, `yarn bench:overhead` and `yarn bench:width` run the benchmarks,
+  with benk's options after them, such as `--sample-ms 5` or `--filter`.
 - `yarn typecheck` checks the types with `tsrs --fast`, a Rust port of
   TypeScript 7 in beta, and oxlint runs its type-aware rules through tsrs's
   `tsrs-lint`.

@@ -23,7 +23,7 @@ export const EXPRESSION_GROUPS: readonly ExpressionGroup[] = [
 // Each variant runs a compiledCopy() of its loop, whose type feedback no
 // other variant shares.
 
-function mulAddLoop(
+export function mulAddLoop(
     out: Float64Array,
     a: Float64Array,
     b: Float64Array,

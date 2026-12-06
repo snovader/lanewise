@@ -8,8 +8,13 @@
 import { readFile } from 'node:fs/promises';
 import { bench, compiledCopy, inTurn, type Group } from 'benk';
 import { Lanewise, type Expr, type SimdArray } from 'lanewise';
-import { EXPRESSION_GROUPS } from './expression-groups.ts';
-import { freeSets, inputSets, type Operands } from './inputs.ts';
+import { mulAddLoop, EXPRESSION_GROUPS } from './expression-groups.ts';
+import {
+    freeSets,
+    inputSets,
+    type InputSets,
+    type Operands
+} from './inputs.ts';
 
 /** Lengths around where a call's cost equals a JS loop's work */
 const CALL_LENGTHS = [1, 4, 8, 12, 16, 20, 24, 32, 48, 64, 100, 128];
@@ -30,17 +35,8 @@ type Loop = (
 ) => void;
 
 const simd = await Lanewise.load();
-
-function mulAddLoop(
-    out: Float64Array,
-    a: Float64Array,
-    b: Float64Array,
-    c: Float64Array
-): void {
-    for (let i = 0; i < out.length; i++) {
-        out[i] = a[i] * b[i] + c[i];
-    }
-}
+/** The arrays and programs that the groups keep, freed after the run */
+const kept = new DisposableStack();
 
 /** Horner's rule on `x`, of `POLYNOMIAL_DEGREE` fused multiply-adds */
 function polynomial(x: Expr): Expr {
@@ -116,7 +112,7 @@ function compileGroup(): Group {
 /** Creating an array of `length` elements, against a Float64Array */
 function arrayGroup(length: number): Group {
     const values = new Float64Array(length).fill(1.5);
-    const array = simd.f64(length);
+    const array = kept.use(simd.f64(length));
 
     return {
         name: `create an array of ${length} elements`,
@@ -175,9 +171,9 @@ function viewOf(array: SimdArray<'f64'>): () => Float64Array {
  * arrays that are kept and copied into
  */
 function oneShotGroup(length: number): Group {
-    const sets = inputSets(simd, length);
-    const program = simd.compile((a, b, c) => a.mul(b).add(c));
-    const [kept] = inputSets(simd, length, 1).wasm;
+    const sets = keptSets(length);
+    const program = kept.use(simd.compile((a, b, c) => a.mul(b).add(c)));
+    const [arrays] = keptSets(length, 1).wasm;
     const run: Run = (out, a, b, c) => {
         program.run(out, a, b, c);
     };
@@ -198,10 +194,19 @@ function oneShotGroup(length: number): Group {
             },
             {
                 name: 'set(), run, toArray()',
-                run: compiledCopy(runOnKept)(run, kept, inTurn(sets.js))
+                run: compiledCopy(runOnKept)(run, arrays, inTurn(sets.js))
             }
         ]
     };
+}
+
+/** Input sets of `length` elements, freed after the run */
+function keptSets(length: number, turns?: number): InputSets {
+    const sets = inputSets(simd, length, turns);
+    kept.defer(() => {
+        freeSets(sets);
+    });
+    return sets;
 }
 
 function loopToNew(
@@ -241,21 +246,21 @@ function runOnCopies(
 
 function runOnKept(
     run: Run,
-    kept: Operands<F64>,
+    arrays: Operands<F64>,
     next: () => Operands<Float64Array>
 ): () => Float64Array {
     return () => {
         const operands = next();
-        kept.a.set(operands.a);
-        kept.b.set(operands.b);
-        kept.c.set(operands.c);
+        arrays.a.set(operands.a);
+        arrays.b.set(operands.b);
+        arrays.c.set(operands.c);
 
-        run(kept.out, kept.a, kept.b, kept.c);
-        return kept.out.toArray();
+        run(arrays.out, arrays.a, arrays.b, arrays.c);
+        return arrays.out.toArray();
     };
 }
 
-const callSets = CALL_LENGTHS.map(length => inputSets(simd, length));
+const callSets = CALL_LENGTHS.map(length => keptSets(length));
 const callGroups = EXPRESSION_GROUPS.flatMap(group =>
     CALL_LENGTHS.map((length, i) => group(simd, callSets[i], length))
 );
@@ -268,6 +273,4 @@ await bench([
     ...callGroups
 ]);
 
-for (const set of callSets) {
-    freeSets(set);
-}
+kept.dispose();

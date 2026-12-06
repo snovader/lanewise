@@ -15,11 +15,17 @@ export interface ProgramOptions {
     block?: number;
 }
 
-type ElementwiseRun<D extends DType> = (
-    out: SimdArray<D>,
-    ...inputs: Array<SimdArray<D>>
-) => void;
-type ReductionRun<D extends DType> = (...inputs: Array<SimdArray<D>>) => number;
+// The types of `run` are those of methods, which they're looked up from:
+// TypeScript compares a method's parameters both ways, and a function type's
+// only contravariantly, which would keep a program of one element type from
+// being a program of any, as `ElementwiseProgram<'f64'>` is an
+// `ElementwiseProgram`.
+type ElementwiseRun<D extends DType> = {
+    run(out: SimdArray<D>, ...inputs: Array<SimdArray<D>>): void;
+}['run'];
+type ReductionRun<D extends DType> = {
+    run(...inputs: Array<SimdArray<D>>): number;
+}['run'];
 
 /**
  * A compiled program in the WASM module, with its buffer of argument
@@ -144,7 +150,7 @@ const registry = new FinalizationRegistry<Runner<DType>>(release);
  * - The rest array. V8 reads the elements of one that doesn't escape in
  *   place, without allocating it, but only at constant indices: passing it
  *   on, or a loop's variable index, made every call allocate it.
- * - Inlining. V8 inlines about 900 bytes of bytecode into an optimized
+ * - Inlining. V8 inlines about 920 bytes of bytecode into an optimized
  *   function. One method for every count of inputs took a third of that
  *   itself, and the checks of the last arrays became calls: 33.6 ns a call
  *   of `a * b + c` on one element, where a function for three inputs alone

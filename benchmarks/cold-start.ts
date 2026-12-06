@@ -34,7 +34,16 @@ if (values.child) {
     const timings = await measure(values.wasm?.[0]);
     process.stdout.write(JSON.stringify(timings));
 } else {
-    report(Number(values.runs), values.wasm ?? []);
+    report(runCount(values.runs), values.wasm ?? []);
+}
+
+/** `--runs` as a count of processes: the table needs one run at least */
+function runCount(option: string): number {
+    const runs = Number(option);
+    if (!Number.isInteger(runs) || runs < 1) {
+        throw new RangeError(`--runs takes a positive integer, not ${option}`);
+    }
+    return runs;
 }
 
 /** The steps of one fresh process, in milliseconds each, in order */

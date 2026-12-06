@@ -1,4 +1,4 @@
-yarn bench:cold-start --runs 20 --wasm <before> --wasm dist/lanewise.wasm, where [1] is main's module, built at b6a70cc, and [2] this change's, with Program::run_with a function of its own for each element type and width. The kernels' first call, unchanged, is the control.
+yarn bench:cold-start --runs 20 --wasm <before> --wasm dist/lanewise.wasm, where [1] is main's module, built at b6a70cc, and [2] this change's, with Program::run_with a function of its own for each element type and width. The kernels' first call, unchanged, is the control. f1f19a4, this change's base, differs from b6a70cc only in types and comments in source/, in a test and in the benchmarks, and not in crates/, so its bundle and module run the same code.
 
 Node 26.13.1, V8 14.6.202.34-node.40, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register.
 20 fresh processes per module, in turn: the fastest, median and slowest, in µs.

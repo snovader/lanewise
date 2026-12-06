@@ -12,8 +12,11 @@ use std::alloc::{Layout, alloc_zeroed, dealloc as std_dealloc};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use simd_core::ops::{self, Binary, Ternary, Unary};
-use simd_core::vm::{Program, VmError};
+use std::thread::LocalKey;
+
+use simd_core::ops::{self, Binary, FloatBinary, FloatUnary, IntBinary, IntUnary, Shift, Ternary, Unary};
+use simd_core::vector::ElementType;
+use simd_core::vm::{Program, VmElement, VmError};
 
 /// Returned by the kernel exports for an opcode they don't implement.
 const STATUS_BAD_OPCODE: u32 = VmError::BadOpcode as u32;
@@ -23,6 +26,7 @@ static LAST_ERROR: AtomicU32 = AtomicU32::new(0);
 thread_local! {
     static SCRATCH_F64: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
     static SCRATCH_F32: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+    static SCRATCH_I32: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Allocates zeroed memory; returns 0 when out of memory or for an invalid
@@ -83,41 +87,64 @@ pub unsafe extern "C" fn vm_drop(program: *mut Program) {
     drop(unsafe { Box::from_raw(program) });
 }
 
-macro_rules! element_exports {
-    ($t:ident, $scratch:ident, $vm_run:ident, $unary:ident, $binary:ident, $ternary:ident, $sum:ident, $dot:ident) => {
-        /// Runs a program on `n_args` arrays of `len` elements; reduction
-        /// results go to the f64 array `accs`. See `Program::run`.
-        ///
-        /// # Safety
-        /// `program` must be live; `args` must hold `n_args` pointers to
-        /// arrays of `len` elements; `accs` must be valid for `n_accs` writes.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $vm_run(
-            program: *const Program,
-            args: *const *mut $t,
-            n_args: usize,
-            len: usize,
-            block: usize,
-            accs: *mut f64,
-            n_accs: usize,
-        ) -> u32 {
-            // SAFETY: guaranteed by the caller.
-            let (program, args, accs) = unsafe {
-                (
-                    &*program,
-                    core::slice::from_raw_parts(args, n_args),
-                    core::slice::from_raw_parts_mut(accs, n_accs),
-                )
-            };
-            $scratch.with_borrow_mut(
-                |scratch| match unsafe { program.run::<$t>(args, len, block, scratch, accs) } {
-                    Ok(()) => 0,
-                    Err(e) => e as u32,
-                },
-            )
+/// Runs a program on `n_args` arrays of `len` elements of its element type;
+/// reduction results go to the f64 array `accs`. See `Program::run`.
+///
+/// # Safety
+/// `program` must be live; `args` must hold `n_args` pointers to arrays of
+/// `len` elements; `accs` must be valid for `n_accs` writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vm_run(
+    program: *const Program,
+    args: *const *mut u8,
+    n_args: usize,
+    len: usize,
+    block: usize,
+    accs: *mut f64,
+    n_accs: usize,
+) -> u32 {
+    // SAFETY: guaranteed by the caller.
+    let (program, accs) = unsafe { (&*program, core::slice::from_raw_parts_mut(accs, n_accs)) };
+    // SAFETY: guaranteed by the caller, with arrays of the program's type.
+    unsafe {
+        match program.element_type() {
+            ElementType::F64 => run(program, &SCRATCH_F64, args.cast(), n_args, len, block, accs),
+            ElementType::F32 => run(program, &SCRATCH_F32, args.cast(), n_args, len, block, accs),
+            ElementType::I32 => run(program, &SCRATCH_I32, args.cast(), n_args, len, block, accs),
         }
+    }
+}
 
-        /// `out = op(a)` for the VM's unary opcodes.
+/// [`vm_run`] for the element type `T`, with its scratch buffer.
+///
+/// # Safety
+/// As for [`vm_run`].
+unsafe fn run<T: VmElement>(
+    program: &Program,
+    scratch: &'static LocalKey<RefCell<Vec<T>>>,
+    args: *const *mut T,
+    n_args: usize,
+    len: usize,
+    block: usize,
+    accs: &mut [f64],
+) -> u32 {
+    // SAFETY: guaranteed by the caller.
+    let args = unsafe { core::slice::from_raw_parts(args, n_args) };
+    scratch.with_borrow_mut(
+        // SAFETY: guaranteed by the caller.
+        |scratch| match unsafe { program.run::<T>(args, len, block, scratch, accs) } {
+            Ok(()) => 0,
+            Err(e) => e as u32,
+        },
+    )
+}
+
+/// The kernel exports of one element type: `$unary` and `$binary` take the
+/// VM's opcodes of every type, and those of the type's family that `$family`
+/// names.
+macro_rules! element_exports {
+    ($t:ident, $family:ident, $unary:ident, $binary:ident, $ternary:ident, $sum:ident, $dot:ident) => {
+        /// `out = op(a)` for the VM's unary opcodes of this type.
         ///
         /// # Safety
         /// The pointers must be valid for `len` elements.
@@ -126,14 +153,14 @@ macro_rules! element_exports {
             let op = match op {
                 1 => Unary::Neg,
                 2 => Unary::Abs,
-                3 => Unary::Sqrt,
-                _ => return STATUS_BAD_OPCODE,
+                // SAFETY: guaranteed by the caller.
+                _ => return unsafe { $family!(unary $t, op, out, a, len) },
             };
             unsafe { ops::$t::unary(op, out, a, len) };
             0
         }
 
-        /// `out = op(a, b)` for the VM's binary opcodes.
+        /// `out = op(a, b)` for the VM's binary opcodes of this type.
         ///
         /// # Safety
         /// The pointers must be valid for `len` elements.
@@ -143,10 +170,10 @@ macro_rules! element_exports {
                 4 => Binary::Add,
                 5 => Binary::Sub,
                 6 => Binary::Mul,
-                7 => Binary::Div,
                 8 => Binary::Min,
                 9 => Binary::Max,
-                _ => return STATUS_BAD_OPCODE,
+                // SAFETY: guaranteed by the caller.
+                _ => return unsafe { $family!(binary $t, op, out, a, b, len) },
             };
             unsafe { ops::$t::binary(op, out, a, b, len) };
             0
@@ -190,23 +217,69 @@ macro_rules! element_exports {
     };
 }
 
-element_exports!(
-    f64,
-    SCRATCH_F64,
-    vm_run_f64,
-    unary_f64,
-    binary_f64,
-    ternary_f64,
-    sum_f64,
-    dot_f64
-);
-element_exports!(
-    f32,
-    SCRATCH_F32,
-    vm_run_f32,
-    unary_f32,
-    binary_f32,
-    ternary_f32,
-    sum_f32,
-    dot_f32
-);
+/// The floats' own unary and binary opcodes, for [`element_exports`]: runs
+/// the kernel and gives the status.
+macro_rules! float_ops {
+    (unary $t:ident, $op:expr, $out:ident, $a:ident, $len:ident) => {
+        match $op {
+            3 => {
+                ops::$t::float_unary(FloatUnary::Sqrt, $out, $a, $len);
+                0
+            }
+            _ => STATUS_BAD_OPCODE,
+        }
+    };
+    (binary $t:ident, $op:expr, $out:ident, $a:ident, $b:ident, $len:ident) => {
+        match $op {
+            7 => {
+                ops::$t::float_binary(FloatBinary::Div, $out, $a, $b, $len);
+                0
+            }
+            _ => STATUS_BAD_OPCODE,
+        }
+    };
+}
+
+/// The integers' own unary and binary opcodes, for [`element_exports`].
+macro_rules! int_ops {
+    (unary $t:ident, $op:expr, $out:ident, $a:ident, $len:ident) => {
+        match $op {
+            17 => {
+                ops::$t::int_unary(IntUnary::Not, $out, $a, $len);
+                0
+            }
+            _ => STATUS_BAD_OPCODE,
+        }
+    };
+    (binary $t:ident, $op:expr, $out:ident, $a:ident, $b:ident, $len:ident) => {{
+        let op = match $op {
+            14 => IntBinary::And,
+            15 => IntBinary::Or,
+            16 => IntBinary::Xor,
+            _ => return STATUS_BAD_OPCODE,
+        };
+        ops::$t::int_binary(op, $out, $a, $b, $len);
+        0
+    }};
+}
+
+element_exports!(f64, float_ops, unary_f64, binary_f64, ternary_f64, sum_f64, dot_f64);
+element_exports!(f32, float_ops, unary_f32, binary_f32, ternary_f32, sum_f32, dot_f32);
+element_exports!(i32, int_ops, unary_i32, binary_i32, ternary_i32, sum_i32, dot_i32);
+
+/// `out = op(a, count)` for the VM's shift opcodes; the count is masked to 0–31,
+/// as JS masks it.
+///
+/// # Safety
+/// The pointers must be valid for `len` elements.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shift_i32(op: u32, out: *mut i32, a: *const i32, count: u32, len: usize) -> u32 {
+    let op = match op {
+        18 => Shift::Shl,
+        19 => Shift::Shr,
+        20 => Shift::Shru,
+        _ => return STATUS_BAD_OPCODE,
+    };
+    unsafe { ops::i32::shift(op, out, a, count & 31, len) };
+    0
+}

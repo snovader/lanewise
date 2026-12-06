@@ -15,11 +15,20 @@ export interface Arith<T> {
     sqrt(): T;
     mulAdd(b: T | number, c: T | number): T;
     mulSub(b: T | number, c: T | number): T;
+    and(other: T | number): T;
+    or(other: T | number): T;
+    xor(other: T | number): T;
+    not(): T;
+    shl(count: number): T;
+    shr(count: number): T;
+    shru(count: number): T;
 }
 
 /**
  * One element's value under an expression's operations. For `f32`, each
  * result is rounded by `Math.fround`, as the library rounds intermediates.
+ * For `i32`, each result is wrapped by `| 0`, and products are `Math.imul`'s,
+ * which `| 0` can't wrap from a product that a double rounded.
  */
 export class ScalarExpr implements Arith<ScalarExpr> {
     readonly value: number;
@@ -39,7 +48,11 @@ export class ScalarExpr implements Arith<ScalarExpr> {
     }
 
     mul(other: ScalarExpr | number): ScalarExpr {
-        return this.#with(this.value * this.#of(other));
+        return this.#with(
+            this.#dtype === 'i32'
+                ? Math.imul(this.value, this.#of(other))
+                : this.value * this.#of(other)
+        );
     }
 
     div(other: ScalarExpr | number): ScalarExpr {
@@ -74,10 +87,46 @@ export class ScalarExpr implements Arith<ScalarExpr> {
         return this.mul(b).sub(c);
     }
 
+    and(other: ScalarExpr | number): ScalarExpr {
+        return this.#with(this.value & this.#of(other));
+    }
+
+    or(other: ScalarExpr | number): ScalarExpr {
+        return this.#with(this.value | this.#of(other));
+    }
+
+    xor(other: ScalarExpr | number): ScalarExpr {
+        return this.#with(this.value ^ this.#of(other));
+    }
+
+    not(): ScalarExpr {
+        return this.#with(~this.value);
+    }
+
+    // The counts are JS's, which masks them to 0–31 itself
+
+    shl(count: number): ScalarExpr {
+        return this.#with(this.value << count);
+    }
+
+    shr(count: number): ScalarExpr {
+        return this.#with(this.value >> count);
+    }
+
+    shru(count: number): ScalarExpr {
+        return this.#with(this.value >>> count);
+    }
+
+    /**
+     * A number operand as JS's own operation takes it: rounded for `f32`, as
+     * the library rounds constants, but an `i32` constant unwrapped, so that
+     * `max(0x80000000)` is `Math.max(x, 0x80000000) | 0`
+     */
     #of(other: ScalarExpr | number): number {
-        return typeof other === 'number'
-            ? round(other, this.#dtype)
-            : other.value;
+        if (typeof other !== 'number') {
+            return other.value;
+        }
+        return this.#dtype === 'i32' ? other : round(other, this.#dtype);
     }
 
     #with(value: number): ScalarExpr {
@@ -103,6 +152,17 @@ export function evaluate(
     return results;
 }
 
+/**
+ * Rounds to `f32`, or wraps to `i32`. A sum or difference of two int32 values
+ * is exact in a double, so `| 0` wraps it as the library does.
+ */
 function round(value: number, dtype: DType): number {
-    return dtype === 'f32' ? Math.fround(value) : value;
+    switch (dtype) {
+        case 'f64':
+            return value;
+        case 'f32':
+            return Math.fround(value);
+        case 'i32':
+            return value | 0;
+    }
 }

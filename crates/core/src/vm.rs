@@ -18,6 +18,8 @@
 //! is its count, from 0 to 31, rather than a register. Operands an
 //! instruction doesn't use must still name a valid register.
 
+use core::mem::MaybeUninit;
+
 use crate::kernels::{accumulate1, accumulate2, fill, map1};
 use crate::ops::{
     Binary, FloatBinary, FloatUnary, IntBinary, IntUnary, Shift, Ternary, Unary, binary_with, float_binary_with,
@@ -251,30 +253,37 @@ impl Program {
         }
         let base = scratch.as_mut_ptr();
 
-        let mut regs = [core::ptr::null_mut::<T>(); MAX_REGS];
+        // Only the program's registers are set: zeroing all MAX_REGS cost
+        // about 3 ns a call, as much as a kernel's loop on a short array.
+        let mut regs = Registers::new();
         let first_fill = block.min(len);
         unsafe {
             fill::<T, V>(base, T::ZERO, acc_len);
             for (k, &value) in self.consts.iter().enumerate() {
                 let p = base.add(acc_len + k * block);
                 fill::<T, V>(p, T::from_f64(value), first_fill);
-                regs[self.n_args + k] = p;
+                regs.set(self.n_args + k, p);
             }
             for t in 0..self.n_temps {
-                regs[self.n_args + self.consts.len() + t] = base.add(acc_len + (self.consts.len() + t) * block);
+                regs.set(
+                    self.n_args + self.consts.len() + t,
+                    base.add(acc_len + (self.consts.len() + t) * block),
+                );
             }
         }
 
         let mut start = 0;
         while start < len {
             let n = block.min(len - start);
-            for (reg, &arg) in regs.iter_mut().zip(args) {
+            for (i, &arg) in args.iter().enumerate() {
                 // SAFETY: start < len, within each caller array.
-                *reg = unsafe { arg.add(start) };
+                regs.set(i, unsafe { arg.add(start) });
             }
             for insn in &self.insns {
                 // SAFETY: new() validated every register and accumulator
-                // index, and each register points at ≥ n valid elements.
+                // index, which are below n_args + n_consts + n_temps, and
+                // all of those registers were set above, each pointing at
+                // ≥ n valid elements.
                 unsafe { step::<T, V>(insn, &regs, base, n, &family) };
             }
             start += n;
@@ -495,8 +504,30 @@ fn check_family(opcode: u32, element_type: ElementType) -> Result<(), VmError> {
     }
 }
 
-/// Block pointers by register.
-type Registers<T> = [*mut T; MAX_REGS];
+/// Block pointers by register. A program uses only its first
+/// `n_args + n_consts + n_temps`, which `Program::run_with` sets before it
+/// runs an instruction, so the others stay uninitialized.
+struct Registers<T>([MaybeUninit<*mut T>; MAX_REGS]);
+
+impl<T> Registers<T> {
+    fn new() -> Registers<T> {
+        Registers([MaybeUninit::uninit(); MAX_REGS])
+    }
+
+    fn set(&mut self, index: usize, block: *mut T) {
+        self.0[index].write(block);
+    }
+
+    /// The block of register `index`.
+    ///
+    /// # Safety
+    /// `index` must be below `MAX_REGS`, and the register set.
+    #[inline(always)]
+    unsafe fn get(&self, index: u8) -> *mut T {
+        // SAFETY: guaranteed by the caller.
+        unsafe { self.0.get_unchecked(usize::from(index)).assume_init() }
+    }
+}
 
 /// Runs an instruction on `n` elements. `family` runs those of the element
 /// type's family.
@@ -508,7 +539,8 @@ unsafe fn step<T: Element, V: Vector<T>>(
     n: usize,
     family: &impl Fn(&Insn, &Registers<T>, usize),
 ) {
-    let reg = |i: u8| unsafe { *regs.get_unchecked(i as usize) };
+    // SAFETY: new() validated every register index, and run_with set them.
+    let reg = |i: u8| unsafe { regs.get(i) };
     unsafe {
         match *insn {
             Insn::Mov { dst, a } => map1::<T, V>(reg(dst), reg(a), n, |x| x),
@@ -539,7 +571,8 @@ unsafe fn step<T: Element, V: Vector<T>>(
 /// As for [`step`].
 #[inline(always)]
 unsafe fn float_step<T: Element, V: FloatVector<T>>(insn: &Insn, regs: &Registers<T>, n: usize) {
-    let reg = |i: u8| unsafe { *regs.get_unchecked(i as usize) };
+    // SAFETY: new() validated every register index, and run_with set them.
+    let reg = |i: u8| unsafe { regs.get(i) };
     unsafe {
         match *insn {
             Insn::FloatUnary { op, dst, a } => float_unary_with::<T, V>(op, reg(dst), reg(a), n),
@@ -555,7 +588,8 @@ unsafe fn float_step<T: Element, V: FloatVector<T>>(insn: &Insn, regs: &Register
 /// As for [`step`].
 #[inline(always)]
 unsafe fn int_step<T: Element, V: IntVector<T>>(insn: &Insn, regs: &Registers<T>, n: usize) {
-    let reg = |i: u8| unsafe { *regs.get_unchecked(i as usize) };
+    // SAFETY: new() validated every register index, and run_with set them.
+    let reg = |i: u8| unsafe { regs.get(i) };
     unsafe {
         match *insn {
             Insn::IntUnary { op, dst, a } => int_unary_with::<T, V>(op, reg(dst), reg(a), n),

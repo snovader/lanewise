@@ -9,7 +9,7 @@
 compile_error!("build for wasm32 with simd128, which .cargo/config.toml turns on unless RUSTFLAGS is set");
 
 use std::alloc::{Layout, alloc_zeroed, dealloc as std_dealloc};
-use std::cell::RefCell;
+use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use std::thread::LocalKey;
@@ -23,10 +23,13 @@ const STATUS_BAD_OPCODE: u32 = VmError::BadOpcode as u32;
 
 static LAST_ERROR: AtomicU32 = AtomicU32::new(0);
 
+// The VM's scratch blocks, kept between calls so that a call allocates only
+// when a program needs more. An UnsafeCell rather than a RefCell, whose borrow
+// cost about 1 ns a call: see `run` for why a call has the buffer to itself.
 thread_local! {
-    static SCRATCH_F64: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
-    static SCRATCH_F32: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
-    static SCRATCH_I32: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
+    static SCRATCH_F64: UnsafeCell<Vec<f64>> = const { UnsafeCell::new(Vec::new()) };
+    static SCRATCH_F32: UnsafeCell<Vec<f32>> = const { UnsafeCell::new(Vec::new()) };
+    static SCRATCH_I32: UnsafeCell<Vec<i32>> = const { UnsafeCell::new(Vec::new()) };
 }
 
 /// Allocates zeroed memory; returns 0 when out of memory or for an invalid
@@ -121,7 +124,7 @@ pub unsafe extern "C" fn vm_run(
 /// As for [`vm_run`].
 unsafe fn run<T: VmElement>(
     program: &Program,
-    scratch: &'static LocalKey<RefCell<Vec<T>>>,
+    scratch: &'static LocalKey<UnsafeCell<Vec<T>>>,
     args: *const *mut T,
     n_args: usize,
     len: usize,
@@ -130,13 +133,17 @@ unsafe fn run<T: VmElement>(
 ) -> u32 {
     // SAFETY: guaranteed by the caller.
     let args = unsafe { core::slice::from_raw_parts(args, n_args) };
-    scratch.with_borrow_mut(
+    scratch.with(|scratch| {
+        // SAFETY: the buffer is this thread's, and no other reference to it
+        // lives during the call: only `run` takes one, and nothing it calls
+        // runs `run` again, as `Program::run` calls only the kernels.
+        let scratch = unsafe { &mut *scratch.get() };
         // SAFETY: guaranteed by the caller.
-        |scratch| match unsafe { program.run::<T>(args, len, block, scratch, accs) } {
+        match unsafe { program.run::<T>(args, len, block, scratch, accs) } {
             Ok(()) => 0,
             Err(e) => e as u32,
-        },
-    )
+        }
+    })
 }
 
 /// The kernel exports of one element type: `$unary` and `$binary` take the

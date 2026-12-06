@@ -1,7 +1,11 @@
 import { readFile } from 'node:fs/promises';
-import { describe, expect, it } from 'hypotes';
+import { describe, expect } from 'hypotes';
+import { fc, it } from 'hypotes/fast-check';
 import { Lanewise, type Exports, type Expr, type SimdArray } from 'lanewise';
 import { simd } from './instance.ts';
+
+// An instance whose arrays the programs of `simd` reject
+const other = await Lanewise.load();
 
 describe('arrays', () => {
     it('copies values in and out', () => {
@@ -151,6 +155,45 @@ describe('errors', () => {
         expect(() => program.run(a, a)).toThrow(new TypeError('expected 2 inputs, got 1'));
     });
 
+    it.prop([
+        fc.integer({ min: 1, max: 6 }),
+        fc.boolean(),
+        fc.nat(),
+        fc.constantFrom('length', 'dtype', 'instance', 'freed')
+    ])(
+        'checks every array of a program of 1 to 6 inputs, and the count of inputs',
+        (count, reduction, at, fault) => {
+            // A reduction's only input sets the length, which nothing else has
+            fc.pre(fault !== 'length' || count > 1 || !reduction);
+            using stack = new DisposableStack();
+            const inputs = Array.from({ length: count }, (_, i) =>
+                stack.use(simd.f64(4).fill(i + 1))
+            );
+            const out = stack.use(simd.f64(4));
+            const total = (count * (count + 1)) / 2;
+            const run = reduction ? reductionRun(stack, count) : elementwiseRun(stack, count);
+
+            // The arrays in the order that a run checks them: the inputs, then out
+            const arrays = reduction ? inputs : [...inputs, out];
+            const position = at % arrays.length;
+            const faulty = arrays.with(position, stack.use(faultyArray(fault)));
+            const called = reduction ? faulty : faulty.slice(0, -1);
+            const faultyOut = reduction ? out : faulty.at(-1)!;
+
+            expect(() => run(called, faultyOut)).toThrow(faultError(fault, position));
+            expect(() => run(inputs.slice(1), out)).toThrow(
+                new TypeError(`expected ${count} inputs, got ${count - 1}`)
+            );
+            expect(() => run([...inputs, inputs[0]], out)).toThrow(
+                new TypeError(`expected ${count} inputs, got ${count + 1}`)
+            );
+            expect(run(inputs, out)).toBe(reduction ? 4 * total : Number.NaN);
+            expect([...out.view()]).toStrictEqual(
+                reduction ? [0, 0, 0, 0] : [total, total, total, total]
+            );
+        }
+    );
+
     it('rejects a program after free()', () => {
         using a = simd.f64(4);
         const program = simd.compile((x, y) => x.add(y));
@@ -202,3 +245,60 @@ describe('errors', () => {
 
 /** `true` if X and Y are each assignable to the other, as one type is */
 type Same<X, Y> = [X] extends [Y] ? ([Y] extends [X] ? true : false) : false;
+
+/** A run of a program on `inputs`, into `out` for an element-wise one, which returns NaN */
+type Run = (inputs: Array<SimdArray<'f64'>>, out: SimdArray<'f64'>) => number;
+
+/** A program that sums `count` inputs, run as a `Run` */
+function elementwiseRun(stack: DisposableStack, count: number): Run {
+    const program = stack.use(simd.compile(sumOf, { inputs: count }));
+    return (inputs, out) => {
+        program.run(out, ...inputs);
+        return Number.NaN;
+    };
+}
+
+/** A reduction of the sum of `count` inputs, run as a `Run` */
+function reductionRun(stack: DisposableStack, count: number): Run {
+    const program = stack.use(simd.compile((...xs) => sumOf(...xs).sum(), { inputs: count }));
+    return inputs => program.run(...inputs);
+}
+
+function sumOf(...xs: Expr[]): Expr {
+    return xs.reduce((sum, x) => sum.add(x));
+}
+
+type Fault = 'length' | 'dtype' | 'instance' | 'freed';
+
+/** An array that a program of 4-element f64 arrays rejects */
+function faultyArray(fault: Fault): SimdArray<'f64'> {
+    switch (fault) {
+        case 'length':
+            return simd.f64(5);
+        case 'dtype':
+            return simd.f32(4) as never;
+        case 'instance':
+            return other.f64(4);
+        case 'freed': {
+            const array = simd.f64(4);
+            array.free();
+            return array;
+        }
+    }
+}
+
+/** The error of a faulty array at `position`; a first input sets the length */
+function faultError(fault: Fault, position: number): Error {
+    switch (fault) {
+        case 'length':
+            return new RangeError(
+                position === 0 ? 'length mismatch: 5 and 4' : 'length mismatch: 4 and 5'
+            );
+        case 'dtype':
+            return new TypeError('a f32 array passed to a f64 program');
+        case 'instance':
+            return new TypeError('an array of another Lanewise instance');
+        case 'freed':
+            return new Error('SimdArray used after free()');
+    }
+}

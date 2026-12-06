@@ -289,11 +289,12 @@ export const dtype = fc.constantFrom<DType>('f64', 'f32', 'i32');
 export const floatType = fc.constantFrom<DType>('f64', 'f32');
 
 /**
- * An element type, an expression of its operations over 1 to 3 inputs, and
- * arrays of up to 300 elements
+ * An element type, an expression of its operations over 1 to 6 inputs, and
+ * arrays of up to 300 elements. A program's `run` reads up to 4 inputs one
+ * by one, and more in a loop.
  */
 export const expressionCase: fc.Arbitrary<ExpressionCase> = fc
-    .tuple(dtype, fc.integer({ min: 1, max: 3 }))
+    .tuple(dtype, fc.integer({ min: 1, max: 6 }))
     .chain(([type, inputs]) =>
         fc.record({
             dtype: fc.constant(type),

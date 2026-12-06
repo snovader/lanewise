@@ -304,12 +304,12 @@ export class Lanewise {
      * wraps, as `s = (s + Math.imul(x, y)) | 0` does.
      */
     dot<D extends DType>(a: SimdArray<D>, b: SimdArray<D>): number {
-        const len = sameShape(a, b);
+        checkShape(a, b);
         const heap = this.#heap;
         return this.#kernels[a.dtype].dot(
             a.pointerIn(heap),
             b.pointerIn(heap),
-            len
+            a.length
         );
     }
 
@@ -335,13 +335,13 @@ export class Lanewise {
         out: SimdArray<D>,
         a: SimdArray<D>
     ): void {
-        const len = sameShape(out, a);
+        checkShape(out, a);
         const heap = this.#heap;
         const status = this.#kernels[out.dtype].unary(
             op,
             out.pointerIn(heap),
             a.pointerIn(heap),
-            len
+            out.length
         );
         if (status !== 0) {
             throwKernelError(status, op, out.dtype);
@@ -354,14 +354,15 @@ export class Lanewise {
         a: SimdArray<D>,
         b: SimdArray<D>
     ): void {
-        const len = sameShape(out, a, b);
+        checkShape(out, a);
+        checkShape(out, b);
         const heap = this.#heap;
         const status = this.#kernels[out.dtype].binary(
             op,
             out.pointerIn(heap),
             a.pointerIn(heap),
             b.pointerIn(heap),
-            len
+            out.length
         );
         if (status !== 0) {
             throwKernelError(status, op, out.dtype);
@@ -375,7 +376,9 @@ export class Lanewise {
         b: SimdArray<D>,
         c: SimdArray<D>
     ): void {
-        const len = sameShape(out, a, b, c);
+        checkShape(out, a);
+        checkShape(out, b);
+        checkShape(out, c);
         const heap = this.#heap;
         const status = this.#kernels[out.dtype].ternary(
             op,
@@ -383,7 +386,7 @@ export class Lanewise {
             a.pointerIn(heap),
             b.pointerIn(heap),
             c.pointerIn(heap),
-            len
+            out.length
         );
         if (status !== 0) {
             throwKernelError(status, op, out.dtype);
@@ -401,7 +404,7 @@ export class Lanewise {
         a: SimdArray<'i32'>,
         count: number
     ): void {
-        const len = sameShape(out, a);
+        checkShape(out, a);
         if (out.dtype !== 'i32') {
             checkOperation(OPCODE_NAMES[op], out.dtype);
         }
@@ -411,7 +414,7 @@ export class Lanewise {
             out.pointerIn(heap),
             a.pointerIn(heap),
             count,
-            len
+            out.length
         );
         if (status !== 0) {
             throwKernelError(status, op, out.dtype);
@@ -465,19 +468,24 @@ function kernelsOf(exports: Exports): Record<DType, Kernels> {
     };
 }
 
-/** Checks that arrays share an element type and length; returns the length. */
-function sameShape(first: SimdArray, ...rest: SimdArray[]): number {
-    for (const array of rest) {
-        if (array.dtype !== first.dtype) {
-            throw new TypeError(
-                `mixed element types: ${first.dtype} and ${array.dtype}`
-            );
-        }
-        if (array.length !== first.length) {
-            throw new RangeError(
-                `length mismatch: ${first.length} and ${array.length}`
-            );
-        }
+/**
+ * Checks that `array` has `first`'s element type and length. The kernels
+ * check each array against the first with it, rather than all at once with a
+ * rest array, which each call allocated.
+ */
+function checkShape(first: SimdArray, array: SimdArray): void {
+    if (array.dtype !== first.dtype || array.length !== first.length) {
+        throwShapeMismatch(first, array);
     }
-    return first.length;
+}
+
+function throwShapeMismatch(first: SimdArray, array: SimdArray): never {
+    if (array.dtype !== first.dtype) {
+        throw new TypeError(
+            `mixed element types: ${first.dtype} and ${array.dtype}`
+        );
+    }
+    throw new RangeError(
+        `length mismatch: ${first.length} and ${array.length}`
+    );
 }

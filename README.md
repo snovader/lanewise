@@ -106,7 +106,9 @@ Expressions (`simd.compile(build, { dtype?, inputs?, block? })`):
 - Equal subexpressions are computed once. `listing` shows the bytecode, for
   example `['out = muladd in0, in1, in2']`. A shift lists its count as its
   second operand, as in `out = shl in0, 3`.
-- Programs hold WASM resources: `free()` them or use `using`.
+- Programs hold WASM resources: `free()` them or use `using`. `run` is the
+  program's own function, which needs no `this`: `const { run } = program`
+  works, and keeps the program's resources while it's reachable.
 - `block` is the number of elements per block, an integer from 0 to 65,536. The
   VM rounds it up to whole wide vectors. The default, 0, picks one that keeps
   the scratch blocks within 32 KiB. Other values throw a `RangeError`. Results,
@@ -160,6 +162,7 @@ yarn typecheck     # tsrs
 yarn lint:check    # oxlint, with type-aware rules through tsrs-lint
 yarn format:check  # oxfmt
 yarn bench         # benk: expressions against JS loops; benk's options follow
+yarn bench:overhead # benk: loading, arrays, compiling, and calls on short arrays
 yarn bench:width   # benk: wide against narrow vectors
 ```
 
@@ -179,15 +182,15 @@ within 1%. The tables, with medians and intervals, are in
 
 |                                      |   16 |  256 |  4096 | 65536 | 1048576 |
 | ------------------------------------ | ---: | ---: | ----: | ----: | ------: |
-| `a * b + c`: JS loop                 | 1.46 | 1.25 |  1.22 |  1.28 |    1.26 |
-| `a * b + c`: compiled                | 2.14 | 0.33 |  0.38 |  0.30 |    0.39 |
-| `a * b + c`: `mulAdd` kernel         | 1.26 | 0.24 |  0.37 |  0.30 |    0.39 |
-| `sqrt(a*a + b*b) * c - 1`: JS loop   | 1.76 | 1.55 |  1.51 | 5.17* |    1.56 |
-| `sqrt(a*a + b*b) * c - 1`: compiled  | 3.71 | 1.02 |  0.96 |  1.00 |    1.20 |
-| `sqrt(a*a + b*b) * c - 1`: 6 kernels | 5.46 | 1.24 |  1.18 |  1.43 |    1.63 |
-| `sum(a * b)`: JS loop                | 1.19 | 0.96 | 4.10* | 4.21* |    0.92 |
-| `sum(a * b)`: compiled               | 3.23 | 0.31 |  0.21 |  0.19 |    0.26 |
-| `sum(a * b)`: `dot` kernel           | 1.12 | 0.19 |  0.21 |  0.19 |    0.26 |
+| `a * b + c`: JS loop                 | 1.46 | 1.27 |  1.22 | 5.13* |    1.26 |
+| `a * b + c`: compiled                | 1.72 | 0.28 |  0.38 |  0.33 |    0.55 |
+| `a * b + c`: `mulAdd` kernel         | 1.06 | 0.23 |  0.37 |  0.29 |    0.39 |
+| `sqrt(a*a + b*b) * c - 1`: JS loop   | 1.77 | 1.55 |  1.50 | 5.23* |    1.55 |
+| `sqrt(a*a + b*b) * c - 1`: compiled  | 2.94 | 0.97 |  0.96 |  1.00 |    1.20 |
+| `sqrt(a*a + b*b) * c - 1`: 6 kernels | 4.97 | 1.15 |  1.18 |  1.44 |    1.63 |
+| `sum(a * b)`: JS loop                | 1.19 | 0.96 | 4.05* | 4.15* |    0.92 |
+| `sum(a * b)`: compiled               | 1.95 | 0.25 |  0.21 |  0.19 |    0.26 |
+| `sum(a * b)`: `dot` kernel           | 1.14 | 0.19 |  0.20 |  0.19 |    0.26 |
 
 \* The JS loop took about 4× as long as at other lengths, in every round of this
 run, as when V8 leaves it in Maglev rather than Turbofan. benk's V8 report shows
@@ -197,15 +200,16 @@ however many rounds warm it up. Other runs left other groups there. An
 application whose loop runs rarely and long can meet the same, while the
 library's times don't depend on V8's tiers.
 
-- **Per-call costs.** A compiled program costs about 34 ns per call, and a
-  reduction about 52 ns, where a single kernel costs 18–20 ns and a JS loop of
-  16 elements 19–28 ns. At 16 elements a JS loop is faster, and from 256 the
-  library is; lengths between weren't measured.
-- **Throughput.** From 256 elements, compiled `a * b + c` runs 3.2–4.3× faster
-  than JS's Turbofan loop, and sums 3.1–4.9× faster. `sqrt` limits the longer
+- **Per-call costs.** At one element, a compiled program's call takes 28–38 ns,
+  and a reduction's 31 ns, where a kernel's takes 13–17 ns and a JS loop's 5–8
+  ns. A compiled `a * b + c` beats its JS loop from 24 elements, and the longer
+  expression and `sum(a * b)` from between 32 and 48. The calls on 1 to 128
+  elements are in [results/overhead.txt](results/overhead.txt).
+- **Throughput.** From 256 elements, compiled `a * b + c` runs 2.3–4.5× faster
+  than JS's Turbofan loop, and sums 3.5–3.8× faster. `sqrt` limits the longer
   expression to 1.3–1.6×.
 - **Fused versus chained.** On the longer expression, one compiled program beats
-  a chain of kernel calls by 22–43% from 256 elements: temporaries stay in
+  a chain of kernel calls by 19–44% from 256 elements: temporaries stay in
   L1-sized blocks instead of streaming through full-length arrays.
 - **Vector width.** Element-wise kernels use 8 v128 per loop iteration up to 32
   KiB per array and 1 above that. Which is faster depends on where the arrays

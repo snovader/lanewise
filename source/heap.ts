@@ -9,29 +9,39 @@ export interface Exports {
     vm_compile(code: number, words: number): number;
     vm_last_error(): number;
     vm_drop(program: number): void;
-    vm_run_f64: VmRun;
-    vm_run_f32: VmRun;
+    vm_run(
+        program: number,
+        args: number,
+        nArgs: number,
+        len: number,
+        block: number,
+        accs: number,
+        nAccs: number
+    ): number;
     unary_f64: Unary;
     unary_f32: Unary;
+    unary_i32: Unary;
     binary_f64: Binary;
     binary_f32: Binary;
+    binary_i32: Binary;
     ternary_f64: Ternary;
     ternary_f32: Ternary;
-    sum_f64(a: number, len: number): number;
-    sum_f32(a: number, len: number): number;
-    dot_f64(a: number, b: number, len: number): number;
-    dot_f32(a: number, b: number, len: number): number;
+    ternary_i32: Ternary;
+    sum_f64: Sum;
+    sum_f32: Sum;
+    sum_i32: Sum;
+    dot_f64: Dot;
+    dot_f32: Dot;
+    dot_i32: Dot;
+    shift_i32(
+        op: number,
+        out: number,
+        a: number,
+        count: number,
+        len: number
+    ): number;
 }
 
-type VmRun = (
-    program: number,
-    args: number,
-    nArgs: number,
-    len: number,
-    block: number,
-    accs: number,
-    nAccs: number
-) => number;
 type Unary = (op: number, out: number, a: number, len: number) => number;
 type Binary = (
     op: number,
@@ -48,6 +58,8 @@ type Ternary = (
     c: number,
     len: number
 ) => number;
+type Sum = (a: number, len: number) => number;
+type Dot = (a: number, b: number, len: number) => number;
 
 /**
  * Where to load the WASM module from: bytes, a compiled module, a URL, or a

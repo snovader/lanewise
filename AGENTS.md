@@ -66,12 +66,16 @@ them: the author does.
 - Every result is bit-identical to the same JS operations on each element. `min`
   and `max` follow `Math.min` and `Math.max`, `sqrt` follows `Math.sqrt`, and
   nothing uses FMA: `mulAdd` rounds twice. For `f32`, every intermediate and
-  every constant is rounded as `Math.fround` rounds it. A change that alters a
-  result in any bit is a change of the contract.
+  every constant is rounded as `Math.fround` rounds it. For `i32`, every result
+  wraps as `| 0` wraps it, and products are `Math.imul`'s. A change that alters
+  a result in any bit is a change of the contract.
+- Operations belong to families of element types: `div` and `sqrt` to the
+  floats, the bitwise operations and shifts to the integers. `Expr`, the kernels
+  and `vm_compile` each reject the other family's.
 - The compiler's transformations never change results. Fusion merges a multiply
-  only into an instruction that rounds twice as the originals did, and only when
-  nothing else uses the product. Only the final instruction writes `out`, so an
-  output may alias an input.
+  only into an instruction that rounds, or wraps, twice as the originals did,
+  and only when nothing else uses the product. Only the final instruction writes
+  `out`, so an output may alias an input.
 - Sums accumulate per lane, in wide vectors at either width, and the VM's blocks
   are whole wide vectors, so a sum depends only on the length and the element
   type. Keep it so: a sum that changes with the wide limit or the block size is
@@ -79,8 +83,10 @@ them: the author does.
 - The bytecode's format and opcodes are shared by `source/opcodes.ts` and
   `crates/core/src/vm.rs`, as are the status codes and their messages. Change
   them together, and bump `VERSION` and `VM_VERSION` with a change of format.
-- `vm_compile` validates a program once: every register and accumulator, and
-  that no instruction writes a constant. Running it validates nothing more.
+- `vm_compile` validates a program once: its element type, every register and
+  accumulator, that no instruction writes a constant, that each opcode is of the
+  type's family, each shift's count, and that an integer program's constants are
+  exact. Running it validates nothing more.
 
 ## Encapsulation and API design
 
@@ -99,7 +105,10 @@ them: the author does.
   costs about 10 ns, more than a short kernel.
 - Decide failure behavior explicitly for each API. Arrays of another length
   throw a `RangeError`, of another element type a `TypeError`, and use after
-  `free()` an `Error`. Document and test the choice.
+  `free()` an `Error`. An operation of another family of element types throws a
+  `TypeError`, and an `i32` constant out of range a `RangeError`: out of −2^31
+  to 2^32 − 1, or for `min` and `max`, which compare it before it wraps, out of
+  −2^31 to 2^31 − 1. Document and test the choice.
 - Don't recheck at runtime what documented usage or the types already guarantee.
   Enforce correctness at the boundary that owns it: the TypeScript API checks
   what callers pass, and `vm_compile` checks bytecode.
@@ -107,9 +116,11 @@ them: the author does.
 ## Rust and WebAssembly
 
 - The crates build on the nightly in `rust-toolchain.toml`, for `std::simd`.
-  Kernels are generic over `Element` and `Vector`, and `ops.rs` instantiates
-  them at both widths: `Simd<f64, 16>` and `Simd<f64, 2>`, `Simd<f32, 32>` and
-  `Simd<f32, 4>`.
+  Kernels are generic over `Element` and `Vector`, or `FloatVector` and
+  `IntVector` for a family's own operations, and `ops.rs` instantiates them at
+  both widths: `Simd<f64, 16>` and `Simd<f64, 2>`, `Simd<f32, 32>` and
+  `Simd<f32, 4>`, `Simd<i32, 32>` and `Simd<i32, 4>`. The VM reaches a family's
+  instructions through `VmElement`.
 - `crates/core` is tested natively, with `cargo test`, and compiles to
   `wasm32-unknown-unknown` with `simd128`. `crates/wasm` exports `extern "C"`
   functions over linear-memory offsets, without wasm-bindgen, and keeps no logic
@@ -173,13 +184,16 @@ them: the author does.
   tell −0 from 0. Compare single numbers with `toBe`.
 - Prefer property tests, with `it.prop` of `hypotes/fast-check`. The reference
   is `ScalarExpr`, of `test/reference.ts`, which applies JS's own operations to
-  each element. The arbitraries, of `test/arbitraries.ts`, draw expression
-  trees, arrays with −0, NaN, infinities and subnormals, element types, block
+  each element, to an `i32` constant as it is, unwrapped. The arbitraries, of
+  `test/arbitraries.ts`, draw element types, expression trees of each type's
+  operations, arrays with −0, NaN, infinities and subnormals or with the int32
+  extremes, the integer constants that each operation takes, shift counts, block
   sizes and wide limits.
 - Check that a property test fails against code that loses the property. A wrong
-  fusion of `a - b * c`, and sums at the narrow width, both fail the properties.
-  A generator whose cases rarely reach a pattern tests nothing: sample it with
-  `fc.sample` and count.
+  fusion of `a - b * c`, float sums at the narrow width, an arithmetic `shru`, a
+  saturating `i32` `abs`, and an `i32` `max` that wraps its constant before it
+  compares all fail the properties. A generator whose cases rarely reach a
+  pattern tests nothing: sample it with `fc.sample` and count.
 - Restore the instance's wide limit after a test that changes it, with
   `afterEach`.
 - `cargo test` covers the kernels and the VM natively, at both widths, against

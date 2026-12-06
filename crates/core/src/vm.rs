@@ -5,25 +5,30 @@
 //! Program layout, as `u32` words:
 //!
 //! ```text
-//! [VERSION, n_args, n_consts, n_temps, n_accs, n_insns,
+//! [VERSION, element type, n_args, n_consts, n_temps, n_accs, n_insns,
 //!  constants as (low, high) words of f64 bits * n_consts,
 //!  (opcode, dst, a, b, c) * n_insns]
 //! ```
 //!
-//! Registers `0..n_args` are caller arrays, inputs and outputs alike, indexed
-//! at the current block. The next `n_consts` registers hold constants
-//! broadcast to a block, rounded to the element type; the next `n_temps` are
-//! scratch blocks. Reductions name an accumulator `0..n_accs` as `dst`.
-//! Operands an instruction doesn't use must still name a valid register.
+//! The element type is an [`ElementType`]. Registers `0..n_args` are caller
+//! arrays, inputs and outputs alike, indexed at the current block. The next
+//! `n_consts` registers hold constants broadcast to a block, rounded to a
+//! float type or, for an integer type, exact; the next `n_temps` are scratch
+//! blocks. Reductions name an accumulator `0..n_accs` as `dst`. A shift's `b`
+//! is its count, from 0 to 31, rather than a register. Operands an
+//! instruction doesn't use must still name a valid register.
 
 use crate::kernels::{accumulate1, accumulate2, fill, map1};
-use crate::ops::{Binary, Ternary, Unary, binary_with, ternary_with, unary_with, use_wide};
-use crate::vector::{Element, Vector};
+use crate::ops::{
+    Binary, FloatBinary, FloatUnary, IntBinary, IntUnary, Shift, Ternary, Unary, binary_with, float_binary_with,
+    float_unary_with, int_binary_with, int_unary_with, shift_with, ternary_with, unary_with, use_wide,
+};
+use crate::vector::{Element, ElementType, FloatVector, IntVector, Vector};
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const MAX_REGS: usize = 64;
 pub const MAX_ACCS: usize = 16;
-const HEADER_WORDS: usize = 6;
+const HEADER_WORDS: usize = 7;
 const INSN_WORDS: usize = 5;
 
 /// Scratch blocks for constants and temporaries share this budget when the
@@ -55,6 +60,13 @@ pub enum Opcode {
     MulSub = 11,
     Sum = 12,
     Dot = 13,
+    And = 14,
+    Or = 15,
+    Xor = 16,
+    Not = 17,
+    Shl = 18,
+    Shr = 19,
+    Shru = 20,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +81,14 @@ pub enum VmError {
     ConstantDestination = 7,
     WrongArgumentCount = 8,
     AccumulatorBufferTooSmall = 9,
+    UnsupportedElementType = 10,
+    /// An opcode of the floats in an integer program, or the reverse.
+    OpcodeForOtherType = 11,
+    /// An integer program's constant that isn't an exact integer of the type.
+    InexactConstant = 12,
+    BadShiftCount = 13,
+    /// [`Program::run`] on arrays of another element type than the program's.
+    WrongElementType = 14,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -79,11 +99,17 @@ enum Insn {
     Ternary { op: Ternary, dst: u8, a: u8, b: u8, c: u8 },
     Sum { acc: u8, a: u8 },
     Dot { acc: u8, a: u8, b: u8 },
+    FloatUnary { op: FloatUnary, dst: u8, a: u8 },
+    FloatBinary { op: FloatBinary, dst: u8, a: u8, b: u8 },
+    IntUnary { op: IntUnary, dst: u8, a: u8 },
+    IntBinary { op: IntBinary, dst: u8, a: u8, b: u8 },
+    Shift { op: Shift, dst: u8, a: u8, count: u8 },
 }
 
 /// A validated program: decode once, run many times.
 #[derive(Debug)]
 pub struct Program {
+    element_type: ElementType,
     n_args: usize,
     consts: Box<[f64]>,
     n_temps: usize,
@@ -98,7 +124,8 @@ impl Program {
         if header[0] != VERSION {
             return Err(VmError::UnsupportedVersion);
         }
-        let [n_args, n_consts, n_temps, n_accs, n_insns] = [1, 2, 3, 4, 5].map(|i| header[i] as usize);
+        let element_type = ElementType::from_word(header[1]).ok_or(VmError::UnsupportedElementType)?;
+        let [n_args, n_consts, n_temps, n_accs, n_insns] = [2, 3, 4, 5, 6].map(|i| header[i] as usize);
         // Checked, since three u32 counts can overflow wasm32's usize
         let n_regs = n_args
             .checked_add(n_consts)
@@ -110,7 +137,7 @@ impl Program {
         }
 
         let consts_end = HEADER_WORDS + 2 * n_consts;
-        let consts = code
+        let consts: Box<[f64]> = code
             .get(HEADER_WORDS..consts_end)
             .ok_or(VmError::Truncated)?
             .as_chunks::<2>()
@@ -118,12 +145,16 @@ impl Program {
             .iter()
             .map(|&[low, high]| f64::from_bits(u64::from(low) | (u64::from(high) << 32)))
             .collect();
+        if !consts.iter().all(|&value| element_type.admits_constant(value)) {
+            return Err(VmError::InexactConstant);
+        }
         let body = n_insns
             .checked_mul(INSN_WORDS)
             .and_then(|words| code.get(consts_end..consts_end + words))
             .ok_or(VmError::Truncated)?;
 
         let layout = Layout {
+            element_type,
             n_args,
             n_consts,
             n_regs,
@@ -137,12 +168,17 @@ impl Program {
             .collect::<Result<_, _>>()?;
 
         Ok(Program {
+            element_type,
             n_args,
             consts,
             n_temps,
             n_accs,
             insns,
         })
+    }
+
+    pub fn element_type(&self) -> ElementType {
+        self.element_type
     }
 
     pub fn n_args(&self) -> usize {
@@ -153,20 +189,21 @@ impl Program {
         self.n_accs
     }
 
-    /// Evaluates the program over `len` elements.
+    /// Evaluates the program over `len` elements of its element type, `T`.
     ///
     /// `block` is the number of elements per block, at most [`MAX_BLOCK`] and
     /// rounded up to a multiple of the wide vector's lane count; 0 picks one
     /// that keeps the scratch blocks within 32 KiB. `scratch` is grown on
-    /// demand, so a caller that keeps it between calls allocates once. Reduction results go to `accs_out[..n_accs]`.
-    /// Reductions sum lane-wise into wide vectors at either width (see
-    /// [`crate::ops::f64::sum`]), and blocks are whole wide vectors, so the
-    /// summation order depends only on `len`.
+    /// demand, so a caller that keeps it between calls allocates once.
+    /// Reduction results go to `accs_out[..n_accs]`. Reductions sum lane-wise
+    /// into wide vectors at either width (see [`crate::ops::f64::sum`]), and
+    /// blocks are whole wide vectors, so the summation order depends only on
+    /// `len`.
     ///
     /// # Safety
     /// Each `args[i]` must be valid for `len` elements; outputs may alias
     /// inputs, element for element.
-    pub unsafe fn run<T: Element>(
+    pub unsafe fn run<T: VmElement>(
         &self,
         args: &[*mut T],
         len: usize,
@@ -174,22 +211,21 @@ impl Program {
         scratch: &mut Vec<T>,
         accs_out: &mut [f64],
     ) -> Result<(), VmError> {
+        if T::TYPE != self.element_type {
+            return Err(VmError::WrongElementType);
+        }
         if args.len() != self.n_args {
             return Err(VmError::WrongArgumentCount);
         }
         if accs_out.len() < self.n_accs {
             return Err(VmError::AccumulatorBufferTooSmall);
         }
-        unsafe {
-            if use_wide::<T>(len) {
-                self.run_with::<T, T::Wide>(args, len, block, scratch, accs_out);
-            } else {
-                self.run_with::<T, T::Narrow>(args, len, block, scratch, accs_out);
-            }
-        }
+        unsafe { T::run_at_width(self, args, len, block, scratch, accs_out) };
         Ok(())
     }
 
+    /// Runs the blocks with vectors `V`, and with `family` for the
+    /// instructions of `T`'s family.
     unsafe fn run_with<T: Element, V: Vector<T>>(
         &self,
         args: &[*mut T],
@@ -197,6 +233,7 @@ impl Program {
         block: usize,
         scratch: &mut Vec<T>,
         accs_out: &mut [f64],
+        family: impl Fn(&Insn, &Registers<T>, usize),
     ) {
         let blocks = self.consts.len() + self.n_temps;
         let block = if block == 0 {
@@ -217,7 +254,7 @@ impl Program {
         let mut regs = [core::ptr::null_mut::<T>(); MAX_REGS];
         let first_fill = block.min(len);
         unsafe {
-            fill::<T, V>(base, T::default(), acc_len);
+            fill::<T, V>(base, T::ZERO, acc_len);
             for (k, &value) in self.consts.iter().enumerate() {
                 let p = base.add(acc_len + k * block);
                 fill::<T, V>(p, T::from_f64(value), first_fill);
@@ -238,7 +275,7 @@ impl Program {
             for insn in &self.insns {
                 // SAFETY: new() validated every register and accumulator
                 // index, and each register points at ≥ n valid elements.
-                unsafe { step::<T, V>(insn, &regs, base, n) };
+                unsafe { step::<T, V>(insn, &regs, base, n, &family) };
             }
             start += n;
         }
@@ -251,7 +288,63 @@ impl Program {
     }
 }
 
+/// An element type that programs run on. Each reaches the instructions of its
+/// own family, the floats' or the integers', through its vectors' traits.
+pub trait VmElement: Element {
+    /// Runs `program` with the vectors that suit `len`. See [`Program::run`],
+    /// which checks the arguments first.
+    ///
+    /// # Safety
+    /// As for [`Program::run`], and `program` must be of this element type.
+    #[doc(hidden)]
+    unsafe fn run_at_width(
+        program: &Program,
+        args: &[*mut Self],
+        len: usize,
+        block: usize,
+        scratch: &mut Vec<Self>,
+        accs_out: &mut [f64],
+    );
+}
+
+macro_rules! vm_element {
+    ($t:ty, $family:ident) => {
+        impl VmElement for $t {
+            unsafe fn run_at_width(
+                program: &Program,
+                args: &[*mut $t],
+                len: usize,
+                block: usize,
+                scratch: &mut Vec<$t>,
+                accs_out: &mut [f64],
+            ) {
+                type W = <$t as Element>::Wide;
+                type N = <$t as Element>::Narrow;
+                // SAFETY: guaranteed by the caller. `step` calls the family's
+                // step only with the registers it was given, which new()
+                // validated, and only for an instruction of the family.
+                unsafe {
+                    if use_wide::<$t>(len) {
+                        program.run_with::<$t, W>(args, len, block, scratch, accs_out, |insn, regs, n| {
+                            $family::<$t, W>(insn, regs, n)
+                        });
+                    } else {
+                        program.run_with::<$t, N>(args, len, block, scratch, accs_out, |insn, regs, n| {
+                            $family::<$t, N>(insn, regs, n)
+                        });
+                    }
+                }
+            }
+        }
+    };
+}
+
+vm_element!(f64, float_step);
+vm_element!(f32, float_step);
+vm_element!(i32, int_step);
+
 struct Layout {
+    element_type: ElementType,
     n_args: usize,
     n_consts: usize,
     n_regs: usize,
@@ -259,8 +352,13 @@ struct Layout {
 }
 
 fn decode_insn(&[opcode, dst, a, b, c]: &[u32; INSN_WORDS], layout: &Layout) -> Result<Insn, VmError> {
+    check_family(opcode, layout.element_type)?;
+    let shift = (Opcode::Shl as u32..=Opcode::Shru as u32).contains(&opcode);
     let [dst, a, b, c] = [dst, a, b, c].map(|w| w as usize);
-    if a >= layout.n_regs || b >= layout.n_regs || c >= layout.n_regs {
+    if shift && b > 31 {
+        return Err(VmError::BadShiftCount);
+    }
+    if a >= layout.n_regs || (!shift && b >= layout.n_regs) || c >= layout.n_regs {
         return Err(VmError::BadRegister);
     }
     let [dst8, a, b, c] = [dst, a, b, c].map(|r| r as u8);
@@ -277,73 +375,139 @@ fn decode_insn(&[opcode, dst, a, b, c]: &[u32; INSN_WORDS], layout: &Layout) -> 
     }
 
     let dst = dst8;
-    Ok(match opcode {
-        0 => Insn::Mov { dst, a },
-        1 => Insn::Unary { op: Unary::Neg, dst, a },
-        2 => Insn::Unary { op: Unary::Abs, dst, a },
-        3 => Insn::Unary {
-            op: Unary::Sqrt,
+    match opcode {
+        0 => Ok(Insn::Mov { dst, a }),
+        1 => Ok(Insn::Unary { op: Unary::Neg, dst, a }),
+        2 => Ok(Insn::Unary { op: Unary::Abs, dst, a }),
+        3 => Ok(Insn::FloatUnary {
+            op: FloatUnary::Sqrt,
             dst,
             a,
-        },
-        4 => Insn::Binary {
+        }),
+        4 => Ok(Insn::Binary {
             op: Binary::Add,
             dst,
             a,
             b,
-        },
-        5 => Insn::Binary {
+        }),
+        5 => Ok(Insn::Binary {
             op: Binary::Sub,
             dst,
             a,
             b,
-        },
-        6 => Insn::Binary {
+        }),
+        6 => Ok(Insn::Binary {
             op: Binary::Mul,
             dst,
             a,
             b,
-        },
-        7 => Insn::Binary {
-            op: Binary::Div,
+        }),
+        7 => Ok(Insn::FloatBinary {
+            op: FloatBinary::Div,
             dst,
             a,
             b,
-        },
-        8 => Insn::Binary {
+        }),
+        8 => Ok(Insn::Binary {
             op: Binary::Min,
             dst,
             a,
             b,
-        },
-        9 => Insn::Binary {
+        }),
+        9 => Ok(Insn::Binary {
             op: Binary::Max,
             dst,
             a,
             b,
-        },
-        10 => Insn::Ternary {
+        }),
+        10 => Ok(Insn::Ternary {
             op: Ternary::MulAdd,
             dst,
             a,
             b,
             c,
-        },
-        11 => Insn::Ternary {
+        }),
+        11 => Ok(Insn::Ternary {
             op: Ternary::MulSub,
             dst,
             a,
             b,
             c,
-        },
-        12 => Insn::Sum { acc: dst, a },
-        13 => Insn::Dot { acc: dst, a, b },
-        _ => return Err(VmError::BadOpcode),
-    })
+        }),
+        12 => Ok(Insn::Sum { acc: dst, a }),
+        13 => Ok(Insn::Dot { acc: dst, a, b }),
+        14 => Ok(Insn::IntBinary {
+            op: IntBinary::And,
+            dst,
+            a,
+            b,
+        }),
+        15 => Ok(Insn::IntBinary {
+            op: IntBinary::Or,
+            dst,
+            a,
+            b,
+        }),
+        16 => Ok(Insn::IntBinary {
+            op: IntBinary::Xor,
+            dst,
+            a,
+            b,
+        }),
+        17 => Ok(Insn::IntUnary {
+            op: IntUnary::Not,
+            dst,
+            a,
+        }),
+        18 => Ok(Insn::Shift {
+            op: Shift::Shl,
+            dst,
+            a,
+            count: b,
+        }),
+        19 => Ok(Insn::Shift {
+            op: Shift::Shr,
+            dst,
+            a,
+            count: b,
+        }),
+        20 => Ok(Insn::Shift {
+            op: Shift::Shru,
+            dst,
+            a,
+            count: b,
+        }),
+        _ => Err(VmError::BadOpcode),
+    }
 }
 
+/// Rejects an opcode of the other family of element types, before its
+/// operands, so that a float program's shift reports its opcode rather than
+/// its count.
+fn check_family(opcode: u32, element_type: ElementType) -> Result<(), VmError> {
+    let float_only = opcode == Opcode::Sqrt as u32 || opcode == Opcode::Div as u32;
+    let int_only = (Opcode::And as u32..=Opcode::Shru as u32).contains(&opcode);
+    let float = element_type.is_float();
+    if (float_only && !float) || (int_only && float) {
+        Err(VmError::OpcodeForOtherType)
+    } else {
+        Ok(())
+    }
+}
+
+/// Block pointers by register.
+type Registers<T> = [*mut T; MAX_REGS];
+
+/// Runs an instruction on `n` elements. `family` runs those of the element
+/// type's family.
 #[inline(always)]
-unsafe fn step<T: Element, V: Vector<T>>(insn: &Insn, regs: &[*mut T; MAX_REGS], accs: *mut T, n: usize) {
+unsafe fn step<T: Element, V: Vector<T>>(
+    insn: &Insn,
+    regs: &Registers<T>,
+    accs: *mut T,
+    n: usize,
+    family: &impl Fn(&Insn, &Registers<T>, usize),
+) {
     let reg = |i: u8| unsafe { *regs.get_unchecked(i as usize) };
     unsafe {
         match *insn {
@@ -360,6 +524,44 @@ unsafe fn step<T: Element, V: Vector<T>>(insn: &Insn, regs: &[*mut T; MAX_REGS],
                 let p = accs.add(acc as usize * <T::Wide as Vector<T>>::LANES);
                 accumulate2::<T, T::Wide>(T::Wide::load(p), reg(a), reg(b), n, |x, y| x * y).store(p);
             }
+            Insn::FloatUnary { .. }
+            | Insn::FloatBinary { .. }
+            | Insn::IntUnary { .. }
+            | Insn::IntBinary { .. }
+            | Insn::Shift { .. } => family(insn, regs, n),
+        }
+    }
+}
+
+/// Runs an instruction of the floats on `n` elements.
+///
+/// # Safety
+/// As for [`step`].
+#[inline(always)]
+unsafe fn float_step<T: Element, V: FloatVector<T>>(insn: &Insn, regs: &Registers<T>, n: usize) {
+    let reg = |i: u8| unsafe { *regs.get_unchecked(i as usize) };
+    unsafe {
+        match *insn {
+            Insn::FloatUnary { op, dst, a } => float_unary_with::<T, V>(op, reg(dst), reg(a), n),
+            Insn::FloatBinary { op, dst, a, b } => float_binary_with::<T, V>(op, reg(dst), reg(a), reg(b), n),
+            _ => unreachable!("Program::new admits only a float program's instructions"),
+        }
+    }
+}
+
+/// Runs an instruction of the integers on `n` elements.
+///
+/// # Safety
+/// As for [`step`].
+#[inline(always)]
+unsafe fn int_step<T: Element, V: IntVector<T>>(insn: &Insn, regs: &Registers<T>, n: usize) {
+    let reg = |i: u8| unsafe { *regs.get_unchecked(i as usize) };
+    unsafe {
+        match *insn {
+            Insn::IntUnary { op, dst, a } => int_unary_with::<T, V>(op, reg(dst), reg(a), n),
+            Insn::IntBinary { op, dst, a, b } => int_binary_with::<T, V>(op, reg(dst), reg(a), reg(b), n),
+            Insn::Shift { op, dst, a, count } => shift_with::<T, V>(op, reg(dst), reg(a), u32::from(count), n),
+            _ => unreachable!("Program::new admits only an integer program's instructions"),
         }
     }
 }

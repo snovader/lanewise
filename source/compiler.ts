@@ -1,8 +1,15 @@
 // Lowers an expression graph to VM bytecode: superinstruction fusion,
 // scheduling and register allocation.
 
+import type { DType } from './array.ts';
 import type { Node, OpNode } from './expr.ts';
-import { MAX_REGISTERS, Opcode, OPCODE_NAMES, VM_VERSION } from './opcodes.ts';
+import {
+    ELEMENT_TYPES,
+    MAX_REGISTERS,
+    Opcode,
+    OPCODE_NAMES,
+    VM_VERSION
+} from './opcodes.ts';
 
 /** An instruction over graph nodes, before register allocation. */
 interface Step {
@@ -10,6 +17,8 @@ interface Step {
     /** The node this step computes; null for the root reduction. */
     node: Node | null;
     args: Node[];
+    /** A shift's count, which the instruction holds in place of a register */
+    count?: number;
 }
 
 export interface Bytecode {
@@ -30,26 +39,34 @@ const ELEMENT_OPCODES = {
     mul: Opcode.Mul,
     div: Opcode.Div,
     min: Opcode.Min,
-    max: Opcode.Max
+    max: Opcode.Max,
+    and: Opcode.And,
+    or: Opcode.Or,
+    xor: Opcode.Xor,
+    not: Opcode.Not,
+    shl: Opcode.Shl,
+    shr: Opcode.Shr,
+    shru: Opcode.Shru
 } as const;
 
 /**
- * Compiles `root` over `nInputs` input arrays. An element-wise program
- * writes `root` to the array after the inputs; a reduction sums `root` into
- * accumulator 0.
+ * Compiles `root` over `nInputs` input arrays of `dtype`. An element-wise
+ * program writes `root` to the array after the inputs; a reduction sums
+ * `root` into accumulator 0.
  *
  * Fusion only merges a multiply into an add, subtract or sum when the
  * product has no other use, and the fused instructions round twice like the
- * originals, so it never changes results.
+ * originals, or for `i32` wrap twice, so it never changes results.
  */
 export function compileGraph(
     root: Node,
     nInputs: number,
-    reduction: boolean
+    reduction: boolean,
+    dtype: DType
 ): Bytecode {
     const uses = countUses(root);
     const steps = schedule(root, reduction, uses);
-    return allocate(steps, root, nInputs, reduction);
+    return allocate(steps, root, nInputs, reduction, dtype);
 }
 
 // The traversals below keep their own stacks, rather than recurse, so that
@@ -95,7 +112,10 @@ function lower(node: OpNode, uses: Map<Node, number>): Step {
             return { opcode: Opcode.MulSub, node, args: [...left.args, y] };
         }
     }
-    return { opcode: ELEMENT_OPCODES[node.op], node, args: node.args };
+    const opcode = ELEMENT_OPCODES[node.op];
+    return 'count' in node
+        ? { opcode, node, args: node.args, count: node.count }
+        : { opcode, node, args: node.args };
 }
 
 /**
@@ -204,7 +224,8 @@ function allocate(
     steps: Step[],
     root: Node,
     nInputs: number,
-    reduction: boolean
+    reduction: boolean,
+    dtype: DType
 ): Bytecode {
     const nArgs = reduction ? nInputs : nInputs + 1;
     const output = nInputs;
@@ -253,7 +274,7 @@ function allocate(
             step.opcode,
             dst,
             operands[0] ?? 0,
-            operands[1] ?? 0,
+            step.count ?? operands[1] ?? 0,
             operands[2] ?? 0
         ]);
     });
@@ -272,6 +293,7 @@ function allocate(
     const nAccs = reduction ? 1 : 0;
     const header = [
         VM_VERSION,
+        ELEMENT_TYPES[dtype],
         nArgs,
         constants.size,
         nTemps,
@@ -322,19 +344,36 @@ interface Names {
     constants: Map<Node, number>;
 }
 
+/** The opcodes of one register operand, and of three; the others have two */
+const UNARY_OPCODES = new Set<number>([
+    Opcode.Mov,
+    Opcode.Neg,
+    Opcode.Abs,
+    Opcode.Sqrt,
+    Opcode.Not,
+    Opcode.Sum
+]);
+const TERNARY_OPCODES = new Set<number>([Opcode.MulAdd, Opcode.MulSub]);
+const SHIFT_OPCODES = new Set<number>([Opcode.Shl, Opcode.Shr, Opcode.Shru]);
+
 function describe([opcode, dst, a, b, c]: number[], names: Names): string {
     const name = OPCODE_NAMES[opcode];
-    const arity =
-        opcode === Opcode.Mov || opcode <= Opcode.Sqrt || opcode === Opcode.Sum
-            ? 1
-            : opcode >= Opcode.MulAdd && opcode <= Opcode.MulSub
-              ? 3
-              : 2;
     const target =
         opcode === Opcode.Sum || opcode === Opcode.Dot
             ? 'acc0'
             : registerName(dst, names);
-    const operands = [a, b, c].slice(0, arity).map(r => registerName(r, names));
+    let operands: string[];
+    if (SHIFT_OPCODES.has(opcode)) {
+        // A shift's second operand is its count
+        operands = [registerName(a, names), String(b)];
+    } else {
+        const arity = UNARY_OPCODES.has(opcode)
+            ? 1
+            : TERNARY_OPCODES.has(opcode)
+              ? 3
+              : 2;
+        operands = [a, b, c].slice(0, arity).map(r => registerName(r, names));
+    }
     return `${target} = ${name} ${operands.join(', ')}`;
 }
 

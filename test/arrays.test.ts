@@ -15,33 +15,47 @@ describe('arrays', () => {
         expect(b.view()[0]).toBe(Math.fround(0.1));
     });
 
-    it('types an array copied from a Float32Array as f32', () => {
+    it('types an array copied from a Float32Array as f32, and from an Int32Array as i32', () => {
         using f32 = simd.from(new Float32Array([0.1]));
+        using i32 = simd.from(new Int32Array([7]));
         using f64 = simd.from([0.1]);
         using chosen = simd.from([0.1], 'f32');
-        const values: ArrayLike<number> = new Float32Array([0.1]);
+        const values: ArrayLike<number> = new Int32Array([7]);
         using either = simd.from(values);
         const types: [
             Same<typeof f32, SimdArray<'f32'>>,
+            Same<typeof i32, SimdArray<'i32'>>,
             Same<typeof f64, SimdArray<'f64'>>,
             Same<typeof chosen, SimdArray<'f32'>>,
             // An ArrayLike's element type is known only at runtime
             Same<typeof either, SimdArray>
-        ] = [true, true, true, true];
+        ] = [true, true, true, true, true];
 
-        expect(types).toStrictEqual([true, true, true, true]);
-        expect([f32.dtype, f64.dtype, chosen.dtype, either.dtype]).toStrictEqual([
+        expect(types).toStrictEqual([true, true, true, true, true]);
+        expect([f32.dtype, i32.dtype, f64.dtype, chosen.dtype, either.dtype]).toStrictEqual([
             'f32',
+            'i32',
             'f64',
             'f32',
-            'f32'
+            'i32'
         ]);
+    });
+
+    it('converts values to i32 as an Int32Array does', () => {
+        using a = simd.from([3.7, -3.7, 2 ** 31, 2 ** 32 + 5, -0, Number.NaN], 'i32');
+        using b = simd.i32(2).fill(-(2 ** 31) - 1);
+
+        expect(a.toArray()).toBeInstanceOf(Int32Array);
+        expect([...a.view()]).toStrictEqual([3, -3, -(2 ** 31), 5, 0, 0]);
+        expect([...b.view()]).toStrictEqual([2 ** 31 - 1, 2 ** 31 - 1]);
     });
 
     it('starts zero-filled', () => {
         using a = simd.f32(5);
+        using b = simd.i32(3);
 
         expect([...a.view()]).toStrictEqual([0, 0, 0, 0, 0]);
+        expect([...b.view()]).toStrictEqual([0, 0, 0]);
     });
 
     it('gives a new view after linear memory grows', () => {
@@ -97,6 +111,19 @@ describe('errors', () => {
             new TypeError('a f32 array passed to a f64 program')
         );
         expect(() => simd.add(a, a, b)).toThrow(new RangeError('length mismatch: 4 and 5'));
+    });
+
+    it('rejects i32 arrays mixed with float arrays', () => {
+        using a = simd.i32(4);
+        using b = simd.f32(4);
+        using program = simd.compile((x, y) => x.add(y), { dtype: 'i32' });
+
+        expect(() => program.run(a, a, b as never)).toThrow(
+            new TypeError('a f32 array passed to a i32 program')
+        );
+        expect(() => simd.add(a, a, b as never)).toThrow(
+            new TypeError('mixed element types: i32 and f32')
+        );
     });
 
     it('rejects arrays of another instance', async () => {

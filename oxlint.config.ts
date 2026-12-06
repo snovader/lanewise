@@ -1,15 +1,15 @@
 import oxlint from '@snovader/oxc-config/oxlint';
+import hypotes from '@snovader/oxc-config/oxlint/hypotes';
 import { defineConfig } from 'oxlint';
 
 export default defineConfig({
-    extends: [oxlint],
+    // The tests run on hypotes, whose rules see what they declare and expect
+    extends: [oxlint, hypotes],
     ignorePatterns: ['.yarn', 'dist', 'target'],
-    overrides: [
-        {
-            // node:test's `describe` and `test` return promises, which its
-            // runner awaits
-            files: ['test/**/*.test.ts'],
-            rules: { 'typescript/no-floating-promises': 'off' }
-        }
-    ]
+    rules: {
+        // The tests and benchmarks import the library by the name that
+        // package.json's `exports` give it, `portable-simd`, rather than by
+        // `../src/index.ts`
+        'import/no-relative-parent-imports': 'error'
+    }
 });

@@ -104,11 +104,12 @@ Node 26.
 ```sh
 yarn install
 yarn build         # dist/portable_simd.wasm
-yarn test          # Rust unit tests, then the JS tests against a scalar reference
+yarn test          # Rust unit tests, then hypotes' tests against a scalar reference
 yarn typecheck     # tsrs
 yarn lint:check    # oxlint, with type-aware rules through tsrs-lint
 yarn format:check  # oxfmt
-yarn bench         # Markdown tables on stdout; ROUNDS=n to change the rounds
+yarn bench         # benk: expressions against JS loops; benk's options follow
+yarn bench:width   # benk: wide against narrow vectors
 ```
 
 oxlint and oxfmt use the shared configurations of `@snovader/oxc-config`, and
@@ -116,38 +117,57 @@ oxlint and oxfmt use the shared configurations of `@snovader/oxc-config`, and
 
 ## Performance
 
-Measured on an Apple M2 Pro with Node 26.13.1, f64, in nanoseconds per element,
-as the minimum of 15 interleaved rounds. The JS loops are TurboFan-compiled and
-get their arrays as parameters, as real callers would. Two identical copies of
-the JS loop agree within 2%. The full tables, with medians, are in
-[results/bench.md](results/bench.md).
+Measured with [benk](https://github.com/snovader/benk) on an Apple M2 Pro with
+Node 26.13.1, f64, in nanoseconds per element, from the fastest of at least 31
+interleaved rounds of 5 ms per variant. Each variant takes 4 sets of arrays in
+turn, so that V8 can't compile a call for one constant array, and calls at 4,096
+elements and more read their arrays from L2 or memory. Each JS loop has type
+feedback of its own and takes its arrays as parameters. benk's A/A copies agreed
+within 1%. The tables, with medians and intervals, are in
+[results/expressions.txt](results/expressions.txt).
 
-|                                           |   16 |  256 | 4096 | 65536 | 1048576 |
-| ----------------------------------------- | ---: | ---: | ---: | ----: | ------: |
-| `a * b + c`: JS loop                      | 1.20 | 1.07 | 1.05 |  1.04 |    1.05 |
-| `a * b + c`: compiled                     | 2.05 | 0.29 | 0.20 |  0.29 |    0.38 |
-| `a * b + c`: `mulAdd` kernel              | 1.32 | 0.23 | 0.19 |  0.28 |    0.38 |
-| `sqrt(a*a + b*b) * c - 1`: JS loop        | 1.42 | 1.28 | 1.25 |  1.24 |    1.27 |
-| `sqrt(a*a + b*b) * c - 1`: compiled       | 3.01 | 0.98 | 0.97 |  1.00 |    1.18 |
-| `sqrt(a*a + b*b) * c - 1`: 6 kernel calls | 5.29 | 1.15 | 1.22 |  1.42 |    1.64 |
-| `sum(a * b)`: JS loop                     | 0.77 | 0.83 | 0.88 |  0.88 |    0.89 |
-| `sum(a * b)`: compiled                    | 2.74 | 0.30 | 0.13 |  0.19 |    0.22 |
-| `sum(a * b)`: `dot` kernel                | 1.18 | 0.14 | 0.11 |  0.18 |    0.21 |
+|                                      |   16 |  256 |  4096 | 65536 | 1048576 |
+| ------------------------------------ | ---: | ---: | ----: | ----: | ------: |
+| `a * b + c`: JS loop                 | 1.46 | 1.25 |  1.22 |  1.28 |    1.26 |
+| `a * b + c`: compiled                | 2.14 | 0.33 |  0.38 |  0.30 |    0.39 |
+| `a * b + c`: `mulAdd` kernel         | 1.26 | 0.24 |  0.37 |  0.30 |    0.39 |
+| `sqrt(a*a + b*b) * c - 1`: JS loop   | 1.76 | 1.55 |  1.51 | 5.17* |    1.56 |
+| `sqrt(a*a + b*b) * c - 1`: compiled  | 3.71 | 1.02 |  0.96 |  1.00 |    1.20 |
+| `sqrt(a*a + b*b) * c - 1`: 6 kernels | 5.46 | 1.24 |  1.18 |  1.43 |    1.63 |
+| `sum(a * b)`: JS loop                | 1.19 | 0.96 | 4.10* | 4.21* |    0.92 |
+| `sum(a * b)`: compiled               | 3.23 | 0.31 |  0.21 |  0.19 |    0.26 |
+| `sum(a * b)`: `dot` kernel           | 1.12 | 0.19 |  0.21 |  0.19 |    0.26 |
 
-- **Per-call costs.** A compiled program costs about 30 ns per call, of which
-  about 17 ns is inside WASM, where the VM sets up its scratch. A single kernel
-  costs about 20 ns. At 16 elements a JS loop is still faster. Going by these
-  costs, the crossover is around 30 elements, but that wasn't measured directly.
-- **Throughput.** From 256 elements, `a * b + c` runs 2.8–5× faster than JS
-  (2.8× for arrays that only fit in DRAM), and sums run 2.8–7× faster. `sqrt`
-  limits the hypotenuse to 1.3×.
+\* The JS loop took about 4× as long as at other lengths, in every round of this
+run, as when V8 leaves it in Maglev rather than Turbofan. benk's V8 report shows
+that for the groups of 65,536 elements run on their own: the variant's call,
+with the loop inlined into it, stays in Maglev with few long calls per round,
+however many rounds warm it up. Other runs left other groups there. An
+application whose loop runs rarely and long can meet the same, while the
+library's times don't depend on V8's tiers.
+
+- **Per-call costs.** A compiled program costs about 34 ns per call, and a
+  reduction about 52 ns, where a single kernel costs 18–20 ns and a JS loop of
+  16 elements 19–28 ns. At 16 elements a JS loop is faster, and from 256 the
+  library is; lengths between weren't measured.
+- **Throughput.** From 256 elements, compiled `a * b + c` runs 3.2–4.3× faster
+  than JS's Turbofan loop, and sums 3.1–4.9× faster. `sqrt` limits the longer
+  expression to 1.3–1.6×.
 - **Fused versus chained.** On the longer expression, one compiled program beats
-  a chain of kernel calls by 17–42% from 256 elements: temporaries stay in
+  a chain of kernel calls by 22–43% from 256 elements: temporaries stay in
   L1-sized blocks instead of streaming through full-length arrays.
 - **Vector width.** Element-wise kernels use 8 v128 per loop iteration up to 32
-  KiB per array (4096 f64) and 1 above that. The sweep in results/bench.md puts
-  the crossover between 4096 and 8192 elements. Reductions always use 8
-  independent accumulators: with 1, the add latency limited sums above the
-  switch to 0.44 ns per element.
+  KiB per array and 1 above that. Which is faster depends on where the arrays
+  are: on one set of arrays, which stay in L1, wide vectors were 1.33–1.54×
+  faster up to 4,096 elements and narrow ones faster from 8,192. On 4 sets in
+  turn, narrow ones were faster from 2,048. The default favors arrays in L1, as
+  the gain there is larger. The tables are in
+  [results/vector-width.txt](results/vector-width.txt). Sums always use 8
+  independent accumulators: with 1, the add latency limited them to 0.44 ns per
+  element.
+- **Detached buffers.** Growing the library's memory detaches its old buffer,
+  which in Node 26 makes V8 check typed arrays for detachment in the rest of the
+  process. The JS loops above ran with that, as they would in an application
+  that uses the library.
 - **Not measured.** f32 throughput, other CPUs (x86 V8 lowers some simd128
   operations differently), and browsers.

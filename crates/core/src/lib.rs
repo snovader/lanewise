@@ -4,6 +4,7 @@
 #![feature(portable_simd)]
 
 pub mod kernels;
+pub mod memory;
 pub mod ops;
 pub mod vector;
 pub mod vm;

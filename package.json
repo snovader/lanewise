@@ -35,6 +35,7 @@
   },
   "scripts": {
     "bench": "node --no-strip-types --import @snovader/node-hooks/register benchmarks/expressions.ts",
+    "bench:allocation": "node --no-strip-types --import @snovader/node-hooks/register benchmarks/allocation.ts",
     "bench:cold-start": "node --no-strip-types --import @snovader/node-hooks/register benchmarks/cold-start.ts",
     "bench:overhead": "node --no-strip-types --import @snovader/node-hooks/register benchmarks/overhead.ts",
     "bench:width": "node --no-strip-types --import @snovader/node-hooks/register benchmarks/vector-width.ts",

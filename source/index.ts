@@ -1,6 +1,7 @@
 // lanewise: array expressions on Rust std::simd kernels in WebAssembly.
 
 import { SimdArray, type DType } from './array.ts';
+import { Cohorts } from './cohort.ts';
 import { compileGraph } from './compiler.ts';
 import { Expr, Graph, Reduction } from './expr.ts';
 import { instantiate, Heap, type Exports, type WasmSource } from './heap.ts';
@@ -72,11 +73,13 @@ type ProgramFor<R, D extends DType> = R extends Reduction
  */
 export class Lanewise {
     readonly #heap: Heap;
+    readonly #cohorts: Cohorts;
     readonly #kernels: Record<DType, Kernels>;
 
     /** @internal Use `Lanewise.load()`. */
     constructor(exports: Exports) {
         this.#heap = new Heap(exports);
+        this.#cohorts = new Cohorts(this.#heap);
         this.#kernels = kernelsOf(exports);
     }
 
@@ -86,17 +89,17 @@ export class Lanewise {
 
     /** A zero-filled `f64` array in linear memory. */
     f64(length: number): SimdArray<'f64'> {
-        return new SimdArray(this.#heap, 'f64', length);
+        return new SimdArray(this.#cohorts, 'f64', length);
     }
 
     /** A zero-filled `f32` array in linear memory. */
     f32(length: number): SimdArray<'f32'> {
-        return new SimdArray(this.#heap, 'f32', length);
+        return new SimdArray(this.#cohorts, 'f32', length);
     }
 
     /** A zero-filled `i32` array in linear memory. */
     i32(length: number): SimdArray<'i32'> {
-        return new SimdArray(this.#heap, 'i32', length);
+        return new SimdArray(this.#cohorts, 'i32', length);
     }
 
     /**
@@ -115,7 +118,7 @@ export class Lanewise {
     from<A extends ArrayLike<number>>(values: A): SimdArray<DTypeOf<A>>;
     from(values: ArrayLike<number>, dtype?: DType): SimdArray {
         const type = dtype ?? dtypeOf(values);
-        return new SimdArray(this.#heap, type, values.length, false).set(
+        return new SimdArray(this.#cohorts, type, values.length, false).set(
             values
         );
     }

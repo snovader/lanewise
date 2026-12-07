@@ -1,5 +1,6 @@
 // Arrays that live in WASM linear memory.
 
+import type { Cohort, Cohorts } from './cohort.ts';
 import type { Heap } from './heap.ts';
 
 export type DType = 'f64' | 'f32' | 'i32';
@@ -11,15 +12,6 @@ export type TypedArrayOf<D extends DType> = D extends 'f64'
 
 const BYTES: Record<DType, number> = { f64: 8, f32: 4, i32: 4 };
 
-interface Allocation {
-    heap: Heap;
-    ptr: number;
-    bytes: number;
-}
-
-// Frees arrays that become unreachable without free(); free() unregisters.
-const registry = new FinalizationRegistry<Allocation>(release);
-
 /**
  * A fixed-length array of `f64`, `f32` or `i32` in WASM linear memory, where
  * the kernels read and write it without copies. Create one with
@@ -28,7 +20,12 @@ const registry = new FinalizationRegistry<Allocation>(release);
 export class SimdArray<D extends DType = DType> {
     readonly dtype: D;
     readonly length: number;
-    #allocation: Allocation | null;
+    readonly #heap: Heap;
+    /** The byte offset, 0 once freed */
+    #pointer: number;
+    /** The cohort that frees the array if it's forgotten, null once freed */
+    #cohort: Cohort | null;
+    readonly #slot: number;
     #view: TypedArrayOf<D> | null = null;
 
     /**
@@ -36,21 +33,26 @@ export class SimdArray<D extends DType = DType> {
      * isn't `zeroed` holds whatever the memory held, for a caller that writes
      * every element before returning it, as `from` does.
      */
-    constructor(heap: Heap, dtype: D, length: number, zeroed = true) {
+    constructor(cohorts: Cohorts, dtype: D, length: number, zeroed = true) {
         if (!Number.isSafeInteger(length) || length < 0) {
             throw new RangeError(`invalid length ${length}`);
         }
         const bytes = length * BYTES[dtype];
+        const heap = cohorts.heap;
+        const pointer = zeroed ? heap.alloc(bytes) : heap.allocUninit(bytes);
+        const cohort = cohorts.cohortFor(bytes);
+
         this.dtype = dtype;
         this.length = length;
-        const ptr = zeroed ? heap.alloc(bytes) : heap.allocUninit(bytes);
-        this.#allocation = { heap, ptr, bytes };
-        registry.register(this, this.#allocation, this);
+        this.#heap = heap;
+        this.#pointer = pointer;
+        this.#cohort = cohort;
+        this.#slot = cohort.add(pointer, bytes);
     }
 
     /** The byte offset in linear memory. Throws once freed. */
     get pointer(): number {
-        return this.#live().ptr;
+        return this.#live();
     }
 
     /**
@@ -58,15 +60,15 @@ export class SimdArray<D extends DType = DType> {
      * another instance, whose offset is in another memory, and once freed.
      */
     pointerIn(heap: Heap): number {
-        const allocation = this.#live();
-        if (allocation.heap !== heap) {
+        const pointer = this.#live();
+        if (this.#heap !== heap) {
             throw new TypeError('an array of another Lanewise instance');
         }
-        return allocation.ptr;
+        return pointer;
     }
 
     get freed(): boolean {
-        return this.#allocation === null;
+        return this.#cohort === null;
     }
 
     /**
@@ -76,10 +78,10 @@ export class SimdArray<D extends DType = DType> {
      * `view()` again rather than keeping one.
      */
     view(): TypedArrayOf<D> {
-        const { heap, ptr } = this.#live();
-        const buffer = heap.buffer();
+        const pointer = this.#live();
+        const buffer = this.#heap.buffer();
         if (this.#view === null || this.#view.buffer !== buffer) {
-            this.#view = makeView(this.dtype, buffer, ptr, this.length);
+            this.#view = makeView(this.dtype, buffer, pointer, this.length);
         }
         return this.#view;
     }
@@ -105,12 +107,13 @@ export class SimdArray<D extends DType = DType> {
     }
 
     free(): void {
-        if (this.#allocation === null) {
+        const cohort = this.#cohort;
+        if (cohort === null) {
             return;
         }
-        registry.unregister(this);
-        release(this.#allocation);
-        this.#allocation = null;
+        cohort.free(this.#slot);
+        this.#cohort = null;
+        this.#pointer = 0;
         this.#view = null;
     }
 
@@ -118,11 +121,12 @@ export class SimdArray<D extends DType = DType> {
         this.free();
     }
 
-    #live(): Allocation {
-        if (this.#allocation === null) {
+    /** The byte offset; throws once freed. */
+    #live(): number {
+        if (this.#pointer === 0) {
             throw new Error('SimdArray used after free()');
         }
-        return this.#allocation;
+        return this.#pointer;
     }
 }
 
@@ -139,13 +143,9 @@ export function bytesPerElement(dtype: DType): number {
 function makeView<D extends DType>(
     dtype: D,
     buffer: ArrayBuffer,
-    ptr: number,
+    pointer: number,
     length: number
 ): TypedArrayOf<D> {
     const View = VIEWS[dtype];
-    return new View(buffer, ptr, length) as TypedArrayOf<D>;
-}
-
-function release({ heap, ptr, bytes }: Allocation): void {
-    heap.free(ptr, bytes);
+    return new View(buffer, pointer, length) as TypedArrayOf<D>;
 }

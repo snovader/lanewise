@@ -1,0 +1,323 @@
+Arrays registered with the FinalizationRegistry in cohorts (source/cohort.ts), against one registration per array.
+
+Apple M2 Pro, Node v26.13.1, V8 14.6.202.34-node.40, darwin arm64, --sample-ms 5.
+
+1. benk's compareBuilds(), 4 processes: base is the source of main at 42a1106, head this change's source, each from a directory of its own with the same lanewise.wasm, built from 42a1106's crates. The script (not in the repository) times `f64()` and `from()` then `free()`, four arrays then their `free()`, an array freed by the next call (so one is always live, and cohorts close and unregister), and `a * b + c` from and to Float64Arrays with arrays created per call, as benchmarks/overhead.ts does; the JS loop is a control whose code is the same in both builds.
+
+2. `yarn bench:overhead --sample-ms 5` on head, of which the groups of arrays and of `a * b + c` from and to Float64Arrays follow. Its other groups, which create no arrays, are left out.
+
+The cohort experiments that this design was chosen from, in scratch scripts: a registration without an unregister token, with a freed flag in the held value, took 36 ns in benk's rounds against 113 ns, but benk yields between rounds, so its finalizer calls weren't timed. Counting them, in chunks of 2,000 or 50,000 creations that yield with setImmediate and a drain after, it took 133–169 ns per array against 138–151 ns, and a synchronous loop held 120 B of heap per freed array until it yielded. Holding the pointer rather than an object took 110 ns against 113. A scope that frees its arrays together, with one registration each, took 310 ns for four arrays where cohorts took 168 and no registry at all 104.
+
+=== 1. compareBuilds, base against head ===
+
+Node v26.13.1, V8 14.6.202.34-node.40, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register. Process state: entry script from TypeScript source.
+Per call, of at least 31 interleaved rounds of 5 ms per variant after 10 warm-up rounds, in an order that rotates each variant through each position:
+the fastest and median round, the interquartile range as a share of the median, the ratio to the group's first variant by the statistic that the group leads with, a 95% interval of the median of the per-round ratios, and the bytes allocated on the heap and in array buffers outside it.
+Comparing head, /private/tmp/claude-501/s/758162197874/scratchpad/builds/head/source/index.ts, with base, /private/tmp/claude-501/s/758162197874/scratchpad/builds/base/source/index.ts: each group is a variant of the two, as group / variant, of base, head, and base's A/A copy. This process loaded base first.
+
+create an array of 16 elements / f64(), free(): 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                 130 ns     135 ns     2.1%    1.00×                      236 B         0 B
+  head                39.6 ns    40.6 ns     2.3%    0.30×      0.30–0.30        88 B         0 B
+  base A/A             130 ns     135 ns     1.6%    1.00×      0.99–1.01       236 B         0 B
+
+create an array of 16 elements / from(), free(): 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                 159 ns     164 ns     2.3%    1.00×                      340 B         0 B
+  head                77.6 ns    79.8 ns     2.4%    0.49×      0.48–0.49       192 B         0 B
+  base A/A             158 ns     165 ns     2.5%    0.99×      0.99–1.01       340 B         0 B
+
+create an array of 1024 elements / f64(), free(): 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                 223 ns     231 ns     5.5%    1.00×                      236 B         0 B
+  head                 134 ns     139 ns     6.5%    0.60×      0.59–0.62        88 B         0 B
+  base A/A             223 ns     233 ns     3.8%    1.00×      0.98–1.02       236 B         0 B
+  base: two modes, 29 rounds near 229 ns and 7 near 260 ns
+
+create an array of 1024 elements / from(), free(): 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                 346 ns     361 ns     6.3%    1.00×                      340 B         0 B
+  head                 268 ns     288 ns     8.7%    0.77×      0.77–0.82       192 B         0 B
+  base A/A             348 ns     365 ns     8.3%    1.01×      0.99–1.03       340 B         0 B
+
+create an array of 65536 elements / f64(), free(): 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                4.21 µs    4.27 µs     2.7%    1.00×                      236 B         0 B
+  head                4.13 µs    4.20 µs     3.2%    0.98×      0.98–0.99        88 B         0 B
+  base A/A            4.21 µs    4.26 µs     3.3%    1.00×      1.00–1.00       236 B         0 B
+  the first 6 rounds of every variant took 1.25× as long as the other 30, as when load from other processes stops, or V8's code takes over in all of them: the ratios hold, as each round's variants ran alike, and 6 more warm-up rounds would leave the slower ones out of the times
+
+create an array of 65536 elements / from(), free(): 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                12.4 µs    12.4 µs     1.3%    1.00×                      340 B         0 B
+  head                12.3 µs    12.3 µs     1.1%    0.99×      0.99–1.00       192 B         0 B
+  base A/A            12.4 µs    12.4 µs     1.1%    1.00×      0.99–1.00       340 B         0 B
+
+arrays of 16 elements / f64() ×4, free() ×4: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                 641 ns     662 ns     2.0%    1.00×                    1,008 B         0 B
+  head                 220 ns     226 ns     2.2%    0.34×      0.34–0.34       352 B         0 B
+  base A/A             648 ns     665 ns     2.6%    1.01×      1.00–1.02     1,008 B         0 B
+
+arrays of 16 elements / f64(), free() of the previous: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                 142 ns     149 ns    11.6%    1.00×                      236 B         0 B
+  head                61.1 ns    67.6 ns     9.7%    0.43×      0.40–0.48       118 B         0 B
+  base A/A             144 ns     147 ns     1.8%    1.01×      0.92–1.01       236 B         0 B
+  base: two modes, 19 rounds near 145 ns and 17 near 163 ns
+  base A/A: two modes, 31 rounds near 146 ns and 5 near 165 ns
+
+a * b + c from and to Float64Arrays, 16 elements / JS loop (control): 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                 143 ns     178 ns    60.2%    1.00×                      200 B       128 B
+  head                 145 ns     154 ns    56.4%    1.01×      0.77–1.11       200 B       128 B
+  base A/A             143 ns     154 ns    79.7%    1.00×      0.70–1.08       200 B       128 B
+  head: two modes, 27 rounds near 151 ns and 9 near 342 ns
+  base A/A: two modes, 26 rounds near 151 ns and 10 near 397 ns
+
+a * b + c from and to Float64Arrays, 16 elements / from(), run, toArray(): 36 rounds, by the median round (a call allocating 1 KiB or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                 901 ns     945 ns     5.8%    1.00×                    1,624 B       128 B
+  head                 499 ns     530 ns     5.8%    0.56×      0.54–0.57       968 B       128 B
+  base A/A             911 ns     949 ns     4.3%    1.01×      0.99–1.04     1,624 B       128 B
+  base A/A: two modes, 30 rounds near 947 ns and 6 near 1.04 µs
+
+a * b + c from and to Float64Arrays, 64 elements / JS loop (control): 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                 206 ns     236 ns   115.9%    1.00×                      200 B       512 B
+  head                 205 ns     224 ns    12.0%    1.00×      0.68–1.01       200 B       512 B
+  base A/A             211 ns     230 ns    16.0%    1.02×      0.89–1.02       200 B       512 B
+  base: two modes, 25 rounds near 225 ns and 11 near 570 ns
+  base A/A: two modes, 31 rounds near 229 ns and 5 near 526 ns
+
+a * b + c from and to Float64Arrays, 64 elements / from(), run, toArray(): 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                 995 ns    1.05 µs     3.6%    1.00×                    1,624 B       512 B
+  head                 582 ns     624 ns     6.8%    0.60×      0.58–0.62       968 B       512 B
+  base A/A             998 ns    1.05 µs     5.9%    1.00×      0.97–1.03     1,624 B       512 B
+
+a * b + c from and to Float64Arrays, 256 elements / JS loop (control): 36 rounds, by the median round (a call allocating 1 KiB or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                 513 ns     561 ns    67.5%    1.00×                      200 B     2,048 B
+  head                 510 ns     548 ns    22.0%    0.98×      0.85–1.01       200 B     2,048 B
+  base A/A             514 ns     561 ns    44.8%    1.02×      0.90–1.10       200 B     2,048 B
+  the first 4 rounds of every variant took 1.18× as long as the other 32, as when load from other processes stops, or V8's code takes over in all of them: the ratios hold, as each round's variants ran alike, and 4 more warm-up rounds would leave the slower ones out of the times
+  base: two modes, 25 rounds near 546 ns and 11 near 992 ns
+  head: two modes, 28 rounds near 537 ns and 8 near 990 ns
+  base A/A: two modes, 27 rounds near 542 ns and 9 near 943 ns
+
+a * b + c from and to Float64Arrays, 256 elements / from(), run, toArray(): 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                1.27 µs    1.35 µs     4.2%    1.00×                    1,624 B     2,048 B
+  head                 834 ns     902 ns    15.6%    0.67×      0.65–0.69       968 B     2,048 B
+  base A/A            1.27 µs    1.36 µs     6.8%    1.02×      0.97–1.04     1,624 B     2,048 B
+
+a * b + c from and to Float64Arrays, 1024 elements / JS loop (control): 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                1.80 µs    1.99 µs    22.4%    1.00×                      200 B     8,192 B
+  head                1.77 µs    1.95 µs    56.8%    1.03×      0.99–1.14       200 B     8,192 B
+  base A/A            1.77 µs    1.97 µs    18.8%    1.01×      0.86–1.03       200 B     8,192 B
+  head: the first 8 rounds ran near 6.09 µs, and the other 28 near 1.89 µs: 8 more warm-up rounds would leave the slower ones out
+
+a * b + c from and to Float64Arrays, 1024 elements / from(), run, toArray(): 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                2.63 µs    2.78 µs     6.8%    1.00×                    1,624 B     8,192 B
+  head                2.17 µs    2.33 µs    29.1%    0.85×      0.80–0.89       968 B     8,192 B
+  base A/A            2.64 µs    2.74 µs    12.3%    0.98×      0.96–1.03     1,624 B     8,192 B
+  base: two modes, 29 rounds near 2.74 µs and 7 near 3.74 µs
+  head: two modes, 25 rounds near 2.26 µs and 11 near 2.97 µs
+  base A/A: two modes, 29 rounds near 2.72 µs and 7 near 3.78 µs
+
+a * b + c from and to Float64Arrays, 4096 elements / JS loop (control): 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                5.72 µs    21.9 µs    76.9%    1.00×                      199 B    32,768 B
+  head                21.7 µs    22.5 µs     4.5%    1.04×      1.01–3.48       199 B    32,768 B
+  base A/A            5.75 µs    22.0 µs    74.4%    1.01×      0.99–1.02       199 B    32,768 B
+  base: the last 17 rounds ran near 5.81 µs, and the other 19 near 22.7 µs: 19 more warm-up rounds would leave the slower ones out
+  base A/A: the last 17 rounds ran near 6.19 µs, and the other 19 near 22.6 µs: 19 more warm-up rounds would leave the slower ones out
+
+a * b + c from and to Float64Arrays, 4096 elements / from(), run, toArray(): 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                7.96 µs    8.54 µs    23.1%    1.00×                    1,624 B    32,768 B
+  head                7.81 µs    8.96 µs    15.2%    1.03×      0.86–1.12     1,970 B    32,768 B
+  base A/A            7.84 µs    8.39 µs    17.4%    0.99×      0.87–1.04     1,624 B    32,768 B
+  base: two modes, 22 rounds near 8.31 µs and 14 near 11.2 µs
+
+Head against base in 4 processes: each variant's ratio of head's time to base's in each, by the statistic that its pair leads with in the first, the median of the 4 ratios, and their range. Processes 1 and 3 loaded base first, and 2 and 4 head first.
+
+create an array of 16 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  f64(), free()      0.30×   0.30×   0.30×   0.29×    0.30×      0.29–0.30
+  from(), free()     0.49×   0.48×   0.48×   0.48×    0.48×      0.48–0.49
+  f64(), free(): round by round, head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+  from(), free(): round by round, head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+
+create an array of 1024 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  f64(), free()      0.60×   0.60×   0.59×   0.58×    0.60×      0.58–0.60
+  from(), free()     0.77×   0.76×   0.77×   0.75×    0.77×      0.75–0.77
+  f64(), free(): round by round, head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+  from(), free(): round by round, head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+
+create an array of 65536 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  f64(), free()      0.98×   0.98×   0.98×   0.98×    0.98×      0.98–0.98
+  from(), free()     0.99×   0.99×   0.99×   0.99×    0.99×      0.99–0.99
+  f64(), free(): head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+  from(), free(): within the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 3
+
+arrays of 16 elements: 4 processes, by the fastest round
+                                      1       2       3       4   median          range
+  f64() ×4, free() ×4             0.34×   0.34×   0.34×   0.33×    0.34×      0.33–0.34
+  f64(), free() of the previous   0.43×   0.40×   0.42×   0.42×    0.42×      0.40–0.43
+  f64() ×4, free() ×4: round by round, head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+  f64(), free() of the previous: round by round, head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+
+a * b + c from and to Float64Arrays, 16 elements: 4 processes, by the round that each pair leads with
+                               1       2       3       4   median          range
+  JS loop (control)        1.01×   1.00×   0.99×   1.01×    1.01×      0.99–1.01
+  from(), run, toArray()   0.56×   0.55×   0.56×   0.53×    0.56×      0.53–0.56
+  JS loop (control): by the fastest round
+  from(), run, toArray(): by the median round
+  JS loop (control): within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+  from(), run, toArray(): head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+
+a * b + c from and to Float64Arrays, 64 elements: 4 processes, by the round that each pair leads with
+                               1       2       3       4   median          range
+  JS loop (control)        1.00×   1.00×   1.00×   1.01×    1.00×      1.00–1.01
+  from(), run, toArray()   0.60×   0.58×   0.58×   0.56×    0.58×      0.56–0.60
+  JS loop (control): by the fastest round
+  from(), run, toArray(): by the median round
+  JS loop (control): within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+  from(), run, toArray(): head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+
+a * b + c from and to Float64Arrays, 256 elements: 4 processes, by the median round
+                               1       2       3       4   median          range
+  JS loop (control)        0.98×   0.99×   0.99×   1.04×    0.99×      0.98–1.04
+  from(), run, toArray()   0.67×   0.66×   0.67×   0.65×    0.67×      0.65–0.67
+  JS loop (control): within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in none
+  from(), run, toArray(): head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+
+a * b + c from and to Float64Arrays, 1024 elements: 4 processes, by the median round
+                               1       2       3       4   median          range
+  JS loop (control)        1.03×   1.01×   1.05×   1.04×    1.04×      1.01–1.05
+  from(), run, toArray()   0.85×   0.83×   0.83×   0.82×    0.83×      0.82–0.85
+  JS loop (control): within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in none
+  from(), run, toArray(): head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+
+a * b + c from and to Float64Arrays, 4096 elements: 4 processes, by the median round
+                               1       2       3       4   median          range
+  JS loop (control)        1.04×   2.71×   2.62×   2.94×    2.71×      1.04–2.94
+  from(), run, toArray()   1.03×   1.00×   1.05×   1.12×    1.05×      1.00–1.12
+  JS loop (control): within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 2
+  from(), run, toArray(): within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in none
+
+=== 2. yarn bench:overhead on head: arrays, and a * b + c from and to Float64Arrays ===
+
+Node v26.13.1, V8 14.6.202.34-node.40, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register. Process state: entry script from TypeScript source.
+Per call, of at least 31 interleaved rounds of 5 ms per variant after 10 warm-up rounds, in an order that rotates each variant through each position:
+the fastest and median round, the interquartile range as a share of the median, the ratio to the group's first variant by the statistic that the group leads with, a 95% interval of the median of the per-round ratios, and the bytes allocated on the heap and in array buffers outside it.
+create an array of 16 elements: 42 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                                     fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array                    115 ns     126 ns    32.2%    1.00×                      200 B       128 B
+  f64(), free()                      48.4 ns    49.9 ns     4.4%    0.42×      0.38–0.42        88 B         0 B
+  f64(), free() of the one before    70.4 ns    76.0 ns     8.3%    0.61×      0.57–0.62       118 B         0 B
+  Float64Array slice                  128 ns     142 ns    22.2%    1.11×      1.03–1.18       200 B       128 B
+  from(), free()                     76.8 ns    80.1 ns     4.5%    0.67×      0.61–0.67       192 B         0 B
+  view()                             7.77 ns    7.90 ns     1.2%   0.067×    0.058–0.065         0 B         0 B
+  new Float64Array A/A                115 ns     129 ns    23.1%    1.00×      0.94–1.06       200 B       128 B
+
+create an array of 1024 elements: 42 rounds, by the median round (a call allocating 1 KiB or more)
+                                     fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array                    640 ns     739 ns    31.3%    1.00×                      200 B     8,192 B
+  f64(), free()                       126 ns     138 ns    18.8%    0.19×      0.17–0.20        88 B         0 B
+  f64(), free() of the one before     199 ns     217 ns     8.7%    0.29×      0.25–0.32       207 B         0 B
+  Float64Array slice                  577 ns     755 ns    20.7%    1.02×      0.89–1.09       200 B     8,192 B
+  from(), free()                      243 ns     278 ns    25.7%    0.39×      0.33–0.41       192 B         0 B
+  view()                             7.77 ns    7.98 ns     3.8%   0.011×   0.0094–0.012         0 B         0 B
+  new Float64Array A/A                585 ns     682 ns    18.9%    0.93×      0.80–1.03       200 B     8,192 B
+  new Float64Array A/A: two modes, 32 rounds near 664 ns and 10 near 981 ns
+
+create an array of 65536 elements: 42 rounds, by the median round (a call of 1 µs or more)
+                                     fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array                   7.87 µs    9.88 µs     7.9%    1.00×                      200 B   524,288 B
+  f64(), free()                      4.19 µs    4.35 µs    12.6%    0.46×      0.43–0.50        88 B         0 B
+  f64(), free() of the one before    4.69 µs    5.29 µs    14.9%    0.56×      0.54–0.59     1,060 B         0 B
+  Float64Array slice                 17.4 µs    21.8 µs    18.9%    2.26×      2.14–2.36       200 B   524,288 B
+  from(), free()                     12.4 µs    12.7 µs     3.6%    1.30×      1.27–1.35       192 B         0 B
+  view()                             7.80 ns    8.03 ns     2.6% 0.00083× 0.00080–0.00085         0 B         0 B
+  new Float64Array A/A               8.22 µs    9.69 µs    12.7%    1.01×      0.99–1.04       200 B   524,288 B
+  new Float64Array: the first 9 rounds ran near 8.30 µs, and the other 33 near 9.94 µs: another run shows whether that repeats, and V8's report whether its code deoptimized
+
+a * b + c from and to Float64Arrays, 16 elements: 32 rounds, by the median round (a call allocating 1 KiB or more)
+                            fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop                    171 ns     220 ns    33.0%    1.00×                      200 B       128 B
+  from(), run, toArray()     554 ns     611 ns     8.9%    3.02×      2.58–3.29       968 B       128 B
+  set(), run, toArray()      246 ns     301 ns    13.1%    1.40×      1.25–1.57       200 B       128 B
+  JS loop A/A                177 ns     232 ns    22.4%    1.06×      0.92–1.16       200 B       128 B
+
+a * b + c from and to Float64Arrays, 64 elements: 32 rounds, by the median round (a call allocating 1 KiB or more)
+                            fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop                    228 ns     279 ns    25.2%    1.00×                      200 B       512 B
+  from(), run, toArray()     607 ns     693 ns     8.2%    2.55×      2.30–2.72       968 B       512 B
+  set(), run, toArray()      287 ns     342 ns    17.8%    1.22×      1.10–1.26       200 B       512 B
+  JS loop A/A                230 ns     286 ns    24.0%    1.02×      0.90–1.17       200 B       512 B
+
+a * b + c from and to Float64Arrays, 256 elements: 32 rounds, by the median round (a call allocating 1 KiB or more)
+                            fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop                    522 ns     601 ns    13.5%    1.00×                      200 B     2,048 B
+  from(), run, toArray()     866 ns     979 ns    10.4%    1.67×      1.54–1.75       968 B     2,048 B
+  set(), run, toArray()      435 ns     499 ns    10.7%    0.84×      0.80–0.87       200 B     2,048 B
+  JS loop A/A                528 ns     613 ns    20.1%    1.07×      0.96–1.12       200 B     2,048 B
+
+a * b + c from and to Float64Arrays, 1024 elements: 32 rounds, by the median round (a call of 1 µs or more)
+                            fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop                   1.81 µs    1.93 µs    16.8%    1.00×                      200 B     8,192 B
+  from(), run, toArray()    2.03 µs    2.41 µs    26.2%    1.22×      1.08–1.43       968 B     8,192 B
+  set(), run, toArray()     1.36 µs    1.58 µs    19.8%    0.78×      0.73–0.84       200 B     8,192 B
+  JS loop A/A               1.82 µs    1.99 µs    23.1%    1.03×      0.98–1.08       200 B     8,192 B
+  JS loop A/A: two modes, 22 rounds near 1.93 µs and 10 near 2.43 µs
+
+a * b + c from and to Float64Arrays, 1536 elements: 32 rounds, by the median round (a call of 1 µs or more)
+                            fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop                   2.66 µs    2.79 µs    41.5%    1.00×                      200 B    12,288 B
+  from(), run, toArray()    2.82 µs    3.07 µs    12.4%    1.09×      0.77–1.17       968 B    12,288 B
+  set(), run, toArray()     1.98 µs    2.21 µs    20.3%    0.78×      0.56–0.85       200 B    12,288 B
+  JS loop A/A               2.62 µs    2.83 µs    45.7%    1.00×      0.97–1.02       200 B    12,288 B
+  JS loop: the first 4 rounds ran near 8.44 µs, and the other 28 near 2.77 µs: 4 more warm-up rounds would leave the slower ones out
+  JS loop A/A: the first 4 rounds ran near 8.45 µs, and the other 28 near 2.76 µs: 4 more warm-up rounds would leave the slower ones out
+
+a * b + c from and to Float64Arrays, 2048 elements: 32 rounds, by the median round (a call of 1 µs or more)
+                            fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop                   3.40 µs    4.75 µs   161.2%    1.00×                      199 B    16,384 B
+  from(), run, toArray()    3.92 µs    4.17 µs    14.3%    1.05×      0.75–1.14       968 B    16,384 B
+  set(), run, toArray()     2.63 µs    2.97 µs    20.7%    0.74×      0.52–0.82       200 B    16,384 B
+  JS loop A/A               3.39 µs    3.73 µs   200.4%    0.99×      0.93–1.05       199 B    16,384 B
+  JS loop: the first 9 rounds ran near 11.4 µs, and the other 23 near 3.59 µs: 9 more warm-up rounds would leave the slower ones out
+  JS loop A/A: the first 8 rounds ran near 11.7 µs, and the other 24 near 3.60 µs: 8 more warm-up rounds would leave the slower ones out
+
+a * b + c from and to Float64Arrays, 3072 elements: 32 rounds, by the median round (a call of 1 µs or more)
+                            fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop                   4.83 µs    5.37 µs   222.0%    1.00×                      199 B    24,576 B
+  from(), run, toArray()    6.87 µs    7.63 µs    13.7%    1.38×      0.44–1.54     1,924 B    24,576 B
+  set(), run, toArray()     4.27 µs    4.98 µs    16.6%    0.90×      0.29–0.98       200 B    24,576 B
+  JS loop A/A               4.83 µs    7.22 µs   165.4%    1.01×      0.99–1.06       199 B    24,576 B
+  JS loop: the first 14 rounds ran near 17.0 µs, and the other 18 near 5.01 µs: 14 more warm-up rounds would leave the slower ones out
+  JS loop A/A: the first 15 rounds ran near 17.1 µs, and the other 17 near 5.11 µs: 15 more warm-up rounds would leave the slower ones out
+
+a * b + c from and to Float64Arrays, 4096 elements: 32 rounds, by the median round (a call of 1 µs or more)
+                            fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop                   5.83 µs    21.8 µs    73.7%    1.00×                      199 B    32,768 B
+  from(), run, toArray()    8.02 µs    8.99 µs     8.8%    0.48×      0.39–1.08     1,935 B    32,768 B
+  set(), run, toArray()     4.90 µs    5.60 µs    17.0%    0.29×      0.24–0.73       200 B    32,768 B
+  JS loop A/A               5.73 µs    21.8 µs    73.7%    0.98×      0.94–1.02       199 B    32,768 B
+  JS loop: the last 14 rounds ran near 6.41 µs, and the other 18 near 22.4 µs: 18 more warm-up rounds would leave the slower ones out
+  JS loop A/A: the last 13 rounds ran near 6.02 µs, and the other 19 near 22.2 µs: 19 more warm-up rounds would leave the slower ones out
+
+a * b + c from and to Float64Arrays, 65536 elements: 32 rounds, by the median round (a call of 1 µs or more)
+                            fastest     median   spread    ratio   95% interval        heap     buffers
+  JS loop                    343 µs     352 µs     2.0%    1.00×                      195 B   524,288 B
+  from(), run, toArray()    74.4 µs    87.2 µs     7.3%    0.25×      0.24–0.25     3,884 B   524,288 B
+  set(), run, toArray()     60.1 µs    68.9 µs     8.1%    0.20×      0.19–0.20       269 B   524,288 B
+  JS loop A/A                343 µs     352 µs     3.5%    1.00×      0.99–1.03       195 B   524,288 B
+

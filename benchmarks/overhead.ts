@@ -19,7 +19,7 @@ import {
 /** Lengths around where a call's cost equals a JS loop's work */
 const CALL_LENGTHS = [1, 4, 8, 12, 16, 20, 24, 32, 48, 64, 100, 128];
 const ARRAY_LENGTHS = [16, 1024, 65_536];
-const ONE_SHOT_LENGTHS = [16, 64, 256, 1024, 4096, 65_536];
+const ONE_SHOT_LENGTHS = [16, 64, 256, 1024, 1536, 2048, 3072, 4096, 65_536];
 /** The multiplications and additions of the long expression that's compiled */
 const POLYNOMIAL_DEGREE = 32;
 
@@ -126,6 +126,10 @@ function arrayGroup(length: number): Group {
                 run: compiledCopy(createAndFree)(simd, length)
             },
             {
+                name: 'f64(), free() of the one before',
+                run: compiledCopy(replaceOneBefore)(simd, length)
+            },
+            {
                 name: 'Float64Array slice',
                 run: compiledCopy(sliceOf)(values)
             },
@@ -152,6 +156,22 @@ function sliceOf(values: Float64Array): () => Float64Array {
 function createAndFree(simd: Lanewise, length: number): () => void {
     return () => {
         simd.f64(length).free();
+    };
+}
+
+/**
+ * Creates an array and frees the one that the call before created, so that
+ * an array is always live: arrays that are freed together, as
+ * `createAndFree()`'s, let their cohort take new ones in their slots, and
+ * these make the instance open a cohort every 32 arrays, or every one at
+ * 65,536 elements, and unregister one as its last array is freed.
+ */
+function replaceOneBefore(simd: Lanewise, length: number): () => void {
+    let before = simd.f64(length);
+    return () => {
+        const array = simd.f64(length);
+        before.free();
+        before = array;
     };
 }
 

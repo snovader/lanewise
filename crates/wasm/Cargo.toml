@@ -11,3 +11,9 @@ crate-type = ["cdylib"]
 
 [dependencies]
 simd_core = { package = "lanewise-core", path = "../core" }
+
+# The allocator that std links for wasm32, at the version std pins, with a
+# system layer of our own: see src/allocator.rs. Check std's version, in the
+# toolchain's library/Cargo.lock, when rust-toolchain.toml's nightly changes.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+dlmalloc = "0.2.14"

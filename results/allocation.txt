@@ -1,0 +1,246 @@
+First allocations: fills of a fresh instance with f64 arrays that are kept, before and after linear memory
+grew by half its size, up to 64 MiB, rather than by each request. Apple M2 Pro, Node 26.13.1, one process each.
+The arrays are zeroed: dlmalloc writes zeros over fresh pages too, where a Float64Array's pages stay untouched
+until written. Growing the memory switches off V8's ArrayBufferDetaching protector, so the Float64Array loops
+ran as in an application that uses the library. Not measured: Linux, Windows (where grown pages count toward
+the commit charge), x86, browsers.
+
+== Before and after, interleaved in one process ==
+A scratch copy of benchmarks/allocation.ts whose variants load the module of main (before) and of this change
+(after), as the same TypeScript source. The memory is what one fill left, beyond the module's initial memory.
+
+Node v26.13.1, V8 14.6.202.34-node.40, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register. Process state: entry script from TypeScript source.
+Per call, of at least 31 interleaved rounds of 1 ms per variant after 10 warm-up rounds, in an order that rotates each variant through each position:
+the fastest and median round, the interquartile range as a share of the median, the ratio to the group's first variant by the statistic that the group leads with, a 95% interval of the median of the per-round ratios, and the bytes allocated on the heap and in array buffers outside it.
+
+fill 16 MiB in arrays of 1 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  before              5.04 ms    5.33 ms     6.7%    1.00×                4,191,448 B         0 B
+  after               3.28 ms    3.49 ms     7.6%    0.66×      0.65–0.67 4,191,440 B         0 B
+  before A/A          5.02 ms    5.31 ms     6.6%    1.00×      0.98–1.01 4,191,448 B         0 B
+
+fill 16 MiB in arrays of 64 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  before              1.47 ms    1.54 ms     4.0%    1.00×                   66,240 B         0 B
+  after               1.05 ms    1.12 ms     7.7%    0.72×      0.71–0.74    66,240 B         0 B
+  before A/A          1.47 ms    1.53 ms     5.2%    1.00×      0.99–1.02    66,240 B         0 B
+
+fill 16 MiB in arrays of 1 MiB: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  before              1.01 ms    1.05 ms     2.3%    1.00×                    4,640 B         0 B
+  after                976 µs    1.03 ms     4.6%    0.98×      0.96–1.00     4,640 B         0 B
+  before A/A           999 µs    1.04 ms     3.4%    1.00×      0.98–1.00     4,896 B         0 B
+
+fill 128 MiB in arrays of 1 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  before               136 ms     149 ms    17.3%    1.00×                33,296,736 B         0 B
+  after               30.3 ms    38.6 ms    43.3%    0.27×      0.24–0.30 33,300,760 B         0 B
+  before A/A           137 ms     154 ms    12.8%    1.04×      0.94–1.08 33,296,720 B         0 B
+
+fill 128 MiB in arrays of 64 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  before              31.7 ms    34.8 ms    10.6%    1.00×                  539,512 B         0 B
+  after               7.97 ms    11.4 ms    65.6%    0.32×      0.27–0.41   549,072 B         0 B
+  before A/A          31.6 ms    34.5 ms     9.9%    1.00×      0.99–1.01   538,576 B         0 B
+  after: two modes, 19 rounds near 8.61 ms and 17 near 16.1 ms
+
+fill 128 MiB in arrays of 1 MiB: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  before              8.53 ms    9.36 ms    59.0%    1.00×                   33,432 B         0 B
+  after               8.13 ms    9.12 ms    54.0%    0.96×      0.93–0.99    33,432 B         0 B
+  before A/A          8.48 ms    9.35 ms    39.7%    0.99×      0.97–1.04    33,432 B         0 B
+  before: two modes, 22 rounds near 8.97 ms and 14 near 15.1 ms
+  after: two modes, 20 rounds near 8.54 ms and 16 near 14.2 ms
+
+fill 512 MiB in arrays of 1 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  before               2.39 s     2.66 s    14.2%    1.00×                130,038,696 B           –
+  after                178 ms     220 ms    14.5%   0.082×    0.079–0.087 130,039,160 B           –
+  before A/A           2.36 s     2.60 s    13.5%    0.99×      0.96–1.03 130,038,648 B           –
+
+fill 512 MiB in arrays of 64 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  before               469 ms     514 ms    13.6%    1.00×                2,097,704 B         0 B
+  after               34.5 ms    65.0 ms    19.0%    0.13×      0.12–0.14 2,100,880 B         0 B
+  before A/A           464 ms     504 ms     9.3%    0.99×      0.96–1.01 2,097,520 B         0 B
+
+fill 512 MiB in arrays of 1 MiB: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  before              38.3 ms    56.2 ms    10.3%    1.00×                  131,840 B         0 B
+  after               32.1 ms    50.6 ms    46.6%    0.88×      0.86–0.92   131,832 B         0 B
+  before A/A          38.9 ms    55.7 ms    31.8%    1.00×      0.96–1.02   131,824 B         0 B
+  before: two modes, 8 rounds near 40.9 ms and 28 near 57.6 ms
+  after: two modes, 11 rounds near 33.8 ms and 25 near 52.3 ms
+  before A/A: two modes, 11 rounds near 40.7 ms and 25 near 57.9 ms
+
+Linear memory after one fill of a fresh instance, beyond the module's initial 1.0625 MiB, as a share beyond the arrays:
+  16 MiB in arrays of 1 KiB        before   16.4 MiB   2.7%   after   24.8 MiB  55.1%
+  16 MiB in arrays of 64 KiB       before   16.1 MiB   0.8%   after   16.2 MiB   1.2%
+  16 MiB in arrays of 1 MiB        before   17.0 MiB   6.3%   after   22.9 MiB  43.4%
+  128 MiB in arrays of 1 KiB       before  131.1 MiB   2.4%   after  193.8 MiB  51.4%
+  128 MiB in arrays of 64 KiB      before  128.1 MiB   0.1%   after  129.8 MiB   1.4%
+  128 MiB in arrays of 1 MiB       before  128.6 MiB   0.4%   after  181.2 MiB  41.6%
+  512 MiB in arrays of 1 KiB       before  524.1 MiB   2.4%   after  577.8 MiB  12.9%
+  512 MiB in arrays of 64 KiB      before  512.3 MiB   0.0%   after  513.8 MiB   0.4%
+  512 MiB in arrays of 1 MiB       before  512.1 MiB   0.0%   after  565.2 MiB  10.4%
+
+== After: yarn bench:allocation ==
+Run on this change as rebased onto 42a1106, which split the VM by element type and width. The other two sections
+predate that rebase.
+
+Node v26.13.1, V8 14.6.202.34-node.40, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register. Process state: entry script from TypeScript source.
+Per call, of at least 31 interleaved rounds of 1 ms per variant after 10 warm-up rounds, in an order that rotates each variant through each position:
+the fastest and median round, the interquartile range as a share of the median, the ratio to the group's first variant by the statistic that the group leads with, a 95% interval of the median of the per-round ratios, and the bytes allocated on the heap and in array buffers outside it.
+
+fill 16 MiB in arrays of 1 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array             3.69 ms    4.31 ms    64.0%    1.00×                3,408,496 B 16,777,216 B
+  f64() on a fresh instance    3.55 ms    5.37 ms    72.4%    1.01×      0.95–1.10 4,199,312 B         0 B
+  new Float64Array A/A         3.66 ms    5.20 ms    60.7%    1.11×      0.94–1.51 3,408,520 B 16,777,216 B
+
+fill 16 MiB in arrays of 64 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array              143 µs     260 µs    48.6%    1.00×                   53,411 B 16,777,216 B
+  f64() on a fresh instance    1.01 ms    1.18 ms    12.3%    4.64×      3.85–5.44    70,360 B         0 B
+  new Float64Array A/A          139 µs     292 µs    68.1%    1.11×      0.86–1.49    53,427 B 16,777,216 B
+  new Float64Array A/A: two modes, 11 rounds near 157 µs and 25 near 333 µs
+
+fill 16 MiB in arrays of 1 MiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array             16.0 µs     150 µs    18.8%    1.00×                    3,466 B 16,777,216 B
+  f64() on a fresh instance     994 µs    1.15 ms     9.2%    8.06×      7.33–8.67     4,896 B         0 B
+  new Float64Array A/A         17.4 µs     146 µs    16.7%    0.99×      0.88–1.03     3,475 B 16,777,216 B
+  new Float64Array A/A: the first 4 rounds ran near 35.9 µs, and the other 32 near 148 µs: another run shows whether that repeats, and V8's report whether its code deoptimized
+
+fill 128 MiB in arrays of 1 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array             39.3 ms    45.1 ms     9.0%    1.00×                27,266,136 B           –
+  f64() on a fresh instance    32.7 ms    36.4 ms     6.9%    0.82×      0.79–0.83 33,302,248 B         0 B
+  new Float64Array A/A         40.7 ms    48.4 ms    31.0%    1.08×      0.96–1.19 27,266,184 B           –
+  new Float64Array: two modes, 29 rounds near 44.5 ms and 7 near 55.2 ms
+  f64() on a fresh instance: two modes, 31 rounds near 36.2 ms and 5 near 48.0 ms
+
+fill 128 MiB in arrays of 64 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array             2.46 ms    3.52 ms    34.4%    1.00×                  426,280 B           –
+  f64() on a fresh instance    8.49 ms    9.30 ms     6.1%    2.58×      2.28–2.76   573,640 B         0 B
+  new Float64Array A/A         2.36 ms    3.74 ms    31.7%    1.03×      0.83–1.19   426,320 B           –
+
+fill 128 MiB in arrays of 1 MiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array             1.27 ms    1.56 ms    23.1%    1.00×                   26,725 B           –
+  f64() on a fresh instance    7.72 ms    8.23 ms     5.9%    5.17×      4.80–5.72    36,384 B         0 B
+  new Float64Array A/A         1.30 ms    1.64 ms    12.6%    0.99×      0.96–1.09    26,787 B           –
+
+fill 512 MiB in arrays of 1 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array              239 ms     274 ms    14.0%    1.00×                109,063,384 B           –
+  f64() on a fresh instance     194 ms     215 ms     6.4%    0.79×      0.74–0.82 130,039,264 B           –
+  new Float64Array A/A          250 ms     295 ms    15.6%    1.07×      1.01–1.13 109,063,368 B           –
+  new Float64Array: its rounds ran near 312 ms when 2nd in a round, after new Float64Array A/A or f64() on a fresh instance, and near 262 ms otherwise: a group without new Float64Array A/A and f64() on a fresh instance would show whether they cause it
+
+fill 512 MiB in arrays of 64 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array             13.0 ms    15.3 ms    36.3%    1.00×                1,704,232 B           –
+  f64() on a fresh instance    34.3 ms    35.5 ms     3.9%    2.38×      2.25–2.50 2,161,976 B         0 B
+  new Float64Array A/A         12.8 ms    16.4 ms    16.7%    1.08×      0.93–1.16 1,704,280 B           –
+  new Float64Array: two modes, 26 rounds near 14.4 ms and 10 near 23.6 ms
+
+fill 512 MiB in arrays of 1 MiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array             6.81 ms    7.87 ms    25.8%    1.00×                  106,716 B           –
+  f64() on a fresh instance    31.8 ms    33.0 ms     4.2%    4.25×      3.58–4.38   142,240 B         0 B
+  new Float64Array A/A         6.15 ms    9.89 ms    47.0%    1.11×      0.93–1.34   106,792 B           –
+  new Float64Array: two modes, 28 rounds near 7.64 ms and 8 near 12.7 ms
+  new Float64Array A/A: two modes, 18 rounds near 6.98 ms and 18 near 11.6 ms
+
+Linear memory after one fill of a fresh instance, whose memory starts at 1.1 MiB:
+the arrays, the memory that the fill added, and its share beyond the arrays.
+  16 MiB in arrays of 1 KiB           16 MiB    24.8 MiB   55.1%
+  16 MiB in arrays of 64 KiB          16 MiB    16.2 MiB    1.2%
+  16 MiB in arrays of 1 MiB           16 MiB    22.9 MiB   43.4%
+  128 MiB in arrays of 1 KiB         128 MiB   193.8 MiB   51.4%
+  128 MiB in arrays of 64 KiB        128 MiB   129.8 MiB    1.4%
+  128 MiB in arrays of 1 MiB         128 MiB   181.2 MiB   41.6%
+  512 MiB in arrays of 1 KiB         512 MiB   577.8 MiB   12.9%
+  512 MiB in arrays of 64 KiB        512 MiB   513.8 MiB    0.4%
+  512 MiB in arrays of 1 MiB         512 MiB   565.2 MiB   10.4%
+
+== Before: yarn bench:allocation on main's module ==
+Its memory table starts from the memory after a first allocation of 1 byte, 64 KiB more than the initial memory.
+
+Node v26.13.1, V8 14.6.202.34-node.40, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register. Process state: entry script from TypeScript source.
+Per call, of at least 31 interleaved rounds of 1 ms per variant after 10 warm-up rounds, in an order that rotates each variant through each position:
+the fastest and median round, the interquartile range as a share of the median, the ratio to the group's first variant by the statistic that the group leads with, a 95% interval of the median of the per-round ratios, and the bytes allocated on the heap and in array buffers outside it.
+
+fill 16 MiB in arrays of 1 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array             3.61 ms    3.79 ms     8.3%    1.00×                3,408,496 B 16,777,216 B
+  f64() on a fresh instance    5.36 ms    5.64 ms     7.7%    1.48×      1.42–1.52 4,191,856 B         0 B
+  new Float64Array A/A         3.49 ms    3.78 ms    98.3%    1.01×      0.97–1.90 3,408,520 B 16,777,216 B
+  new Float64Array: two modes, 30 rounds near 3.71 ms and 6 near 6.66 ms
+  f64() on a fresh instance: two modes, 29 rounds near 5.57 ms and 7 near 7.17 ms
+  new Float64Array A/A: two modes, 24 rounds near 3.72 ms and 12 near 7.61 ms
+
+fill 16 MiB in arrays of 64 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array              129 µs     319 µs    30.0%    1.00×                   53,419 B 16,777,216 B
+  f64() on a fresh instance    1.49 ms    1.63 ms    10.7%    5.11×      4.47–5.58    71,240 B         0 B
+  new Float64Array A/A          131 µs     301 µs    59.0%    0.96×      0.71–1.06    53,425 B 16,777,216 B
+  new Float64Array A/A: two modes, 11 rounds near 151 µs and 25 near 333 µs
+
+fill 16 MiB in arrays of 1 MiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array             17.9 µs     135 µs    26.3%    1.00×                    3,474 B 16,777,216 B
+  f64() on a fresh instance    1.02 ms    1.13 ms     7.3%    8.46×      8.04–9.59     4,896 B         0 B
+  new Float64Array A/A         16.3 µs     133 µs    48.7%    1.00×      0.84–1.13     3,474 B 16,777,216 B
+  new Float64Array: two modes, 5 rounds near 50.1 µs and 31 near 138 µs
+
+fill 128 MiB in arrays of 1 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array             39.4 ms    47.3 ms    21.1%    1.00×                27,266,112 B           –
+  f64() on a fresh instance     139 ms     143 ms     2.9%    3.02×      2.81–3.16 33,302,952 B         0 B
+  new Float64Array A/A         38.9 ms    50.9 ms    30.0%    1.11×      0.99–1.15 27,266,112 B           –
+
+fill 128 MiB in arrays of 64 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array             3.78 ms    12.9 ms    91.4%    1.00×                  426,296 B           –
+  f64() on a fresh instance    34.4 ms    53.4 ms    31.2%    4.57×      3.23–5.66   525,136 B         0 B
+  new Float64Array A/A         4.86 ms    11.5 ms    79.8%    0.98×      0.62–1.49   426,304 B           –
+
+fill 128 MiB in arrays of 1 MiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array             2.44 ms    3.68 ms    43.0%    1.00×                   26,711 B           –
+  f64() on a fresh instance    9.35 ms    13.2 ms    45.1%    3.57×      2.66–4.14    35,576 B         0 B
+  new Float64Array A/A         1.97 ms    4.15 ms    87.7%    1.27×      0.96–1.60    26,819 B           –
+
+fill 512 MiB in arrays of 1 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array              230 ms     266 ms    11.3%    1.00×                109,063,384 B           –
+  f64() on a fresh instance     2.42 s     2.60 s     9.9%    9.69×      9.39–9.87 130,039,248 B           –
+  new Float64Array A/A          247 ms     299 ms    14.4%    1.06×      1.02–1.12 109,063,384 B           –
+
+fill 512 MiB in arrays of 64 KiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array             23.0 ms    62.4 ms   126.0%    1.00×                1,704,264 B 536,870,912 B
+  f64() on a fresh instance     624 ms     927 ms    16.1%    15.9×      10.1–21.9 2,133,848 B         0 B
+  new Float64Array A/A         23.6 ms    57.9 ms   107.9%    1.21×      0.75–1.55 1,704,256 B 536,870,912 B
+
+fill 512 MiB in arrays of 1 MiB: 36 rounds, by the median round (a call of 1 µs or more)
+                               fastest     median   spread    ratio   95% interval        heap     buffers
+  new Float64Array             9.38 ms    14.7 ms    51.1%    1.00×                  106,716 B           –
+  f64() on a fresh instance    40.8 ms    53.1 ms    42.9%    3.58×      3.15–4.39   143,872 B         0 B
+  new Float64Array A/A         8.38 ms    17.6 ms    73.4%    1.08×      0.83–1.42   106,792 B           –
+  f64() on a fresh instance: two modes, 26 rounds near 52.0 ms and 10 near 90.1 ms
+
+Linear memory after one fill of a fresh instance, whose memory starts at 1.1 MiB:
+the arrays, the memory that the fill added, and its share beyond the arrays.
+  16 MiB in arrays of 1 KiB           16 MiB    16.4 MiB    2.3%
+  16 MiB in arrays of 64 KiB          16 MiB    16.1 MiB    0.4%
+  16 MiB in arrays of 1 MiB           16 MiB    16.9 MiB    5.9%
+  128 MiB in arrays of 1 KiB         128 MiB     131 MiB    2.3%
+  128 MiB in arrays of 64 KiB        128 MiB   128.1 MiB    0.0%
+  128 MiB in arrays of 1 MiB         128 MiB   128.5 MiB    0.4%
+  512 MiB in arrays of 1 KiB         512 MiB     524 MiB    2.3%
+  512 MiB in arrays of 64 KiB        512 MiB   512.2 MiB    0.0%
+  512 MiB in arrays of 1 MiB         512 MiB   512.1 MiB    0.0%

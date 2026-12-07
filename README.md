@@ -76,10 +76,9 @@ Arrays (`SimdArray<'f64' | 'f32' | 'i32'>`):
   `Float32Array` gives an `f32` array, an `Int32Array` an `i32` array, and other
   values an `f64` array. The result's type says so, and is `SimdArray` for an
   `ArrayLike` that may be either. `from` writes each element once, without
-  zeroing the array first: on memory that a freed array released, that made it
-  take 0.67–0.74× as long from 1,024 elements, as
-  [results/from-uninit.txt](results/from-uninit.txt) shows. An `ArrayLike` whose
-  `length` changes between reads leaves the elements beyond what was copied
+  zeroing the array first. An `ArrayLike` whose `length` changes between reads,
+  or whose elements grow the instance's memory as they're read, as a getter that
+  allocates an array does, leaves the elements beyond what was copied
   unspecified.
 - A length that isn't a non-negative integer throws a `RangeError`, as does an
   array that linear memory can't hold. A wasm32 memory holds at most 4 GiB.
@@ -239,6 +238,12 @@ library's times don't depend on V8's tiers.
   1.7 ms. Loading an instance takes about 0.9 ms and the first `compile()` 0.8
   ms. The medians of 20 processes are in
   [results/cold-start.txt](results/cold-start.txt).
+- **Copying in.** `from` doesn't zero an array before it copies into it. On
+  memory that a freed array released, that made it take 0.67–0.74× as long from
+  1,024 elements. At 16 elements the difference was within noise, as it was on
+  the fresh pages of new instances, where the cost is the OS bringing pages in.
+  Both builds were timed in 3 processes, in
+  [results/from-uninit.txt](results/from-uninit.txt).
 - **Detached buffers.** Growing the library's memory detaches its old buffer,
   which in Node 26 makes V8 check typed arrays for detachment in the rest of the
   process. The JS loops above ran with that, as they would in an application

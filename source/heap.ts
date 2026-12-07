@@ -4,6 +4,7 @@
 export interface Exports {
     memory: WebAssembly.Memory;
     alloc(size: number, align: number): number;
+    alloc_uninit(size: number, align: number): number;
     dealloc(ptr: number, size: number, align: number): void;
     set_wide_limit_bytes(bytes: number): void;
     vm_compile(code: number, words: number): number;
@@ -145,12 +146,19 @@ export class Heap {
             bytes <= MAX_ALLOC_BYTES
                 ? this.exports.alloc(bytes, ALIGN) >>> 0
                 : 0;
-        if (ptr === 0) {
-            throw new RangeError(
-                `cannot allocate ${bytes} bytes in WASM memory`
-            );
-        }
-        return ptr;
+        return ptr === 0 ? cannotAllocate(bytes) : ptr;
+    }
+
+    /**
+     * Allocates bytes without zeroing them, for a caller that writes every
+     * byte before anything reads one; throws as `alloc()` does.
+     */
+    allocUninit(bytes: number): number {
+        const ptr =
+            bytes <= MAX_ALLOC_BYTES
+                ? this.exports.alloc_uninit(bytes, ALIGN) >>> 0
+                : 0;
+        return ptr === 0 ? cannotAllocate(bytes) : ptr;
     }
 
     free(ptr: number, bytes: number): void {
@@ -198,4 +206,8 @@ export class Heap {
         this.#u32 = new Uint32Array(buffer);
         this.#f64 = new Float64Array(buffer);
     }
+}
+
+function cannotAllocate(bytes: number): never {
+    throw new RangeError(`cannot allocate ${bytes} bytes in WASM memory`);
 }

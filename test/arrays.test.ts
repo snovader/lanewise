@@ -3,12 +3,15 @@ import { describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
 import {
     Lanewise,
+    type DType,
     type ElementwiseProgram,
     type Exports,
     type Expr,
     type ReductionProgram,
     type SimdArray
 } from 'lanewise';
+import { dtype, elementOf } from './arbitraries.ts';
+import { expectSameElements } from './expectations.ts';
 import { simd } from './instance.ts';
 
 // An instance whose arrays the programs of `simd` reject
@@ -118,7 +121,31 @@ describe('arrays', () => {
         expect(() => simd.f64(2 ** 28)).toThrow(
             new RangeError('cannot allocate 2147483648 bytes in WASM memory')
         );
+        expect(() => simd.from({ length: 2 ** 29 + 1 })).toThrow(
+            new RangeError('cannot allocate 4294967304 bytes in WASM memory')
+        );
     });
+
+    it.prop([
+        dtype.chain(type =>
+            fc.tuple(fc.constant(type), fc.array(elementOf(type), { maxLength: 3000 }))
+        )
+    ])('copies exactly the values into memory that held others', ([type, values]) => {
+        dirtyFreedMemory(type, values.length);
+        using array = simd.from(values, type);
+
+        expectSameElements(array.toArray(), TYPED_ARRAYS[type].from(values));
+    });
+
+    it.prop([dtype, fc.nat({ max: 3000 })])(
+        'zero-fills f64(), f32() and i32() arrays in memory that held other values',
+        (type, length) => {
+            dirtyFreedMemory(type, length);
+            using array = simd[type](length);
+
+            expectSameElements(array.toArray(), new TYPED_ARRAYS[type](length));
+        }
+    );
 });
 
 describe('errors', () => {
@@ -260,6 +287,16 @@ describe('errors', () => {
         );
     });
 });
+
+const TYPED_ARRAYS = { f64: Float64Array, f32: Float32Array, i32: Int32Array } as const;
+
+/**
+ * Leaves memory that the next array of `length` elements of `type` is likely
+ * to reuse holding other values: an array of that size, written and freed
+ */
+function dirtyFreedMemory(type: DType, length: number): void {
+    simd[type](length).fill(-1.5).free();
+}
 
 /** `true` if X and Y are each assignable to the other, as one type is */
 type Same<X, Y> = [X] extends [Y] ? ([Y] extends [X] ? true : false) : false;

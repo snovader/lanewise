@@ -103,12 +103,21 @@ export class Lanewise {
      * Copies `values` into a new array, converted as `set()` converts them;
      * the element type defaults to `f32` for a Float32Array, `i32` for an
      * Int32Array and `f64` otherwise.
+     *
+     * The array isn't zeroed first, since `set()` writes every element. An
+     * `ArrayLike` whose length changes between reads, as a getter's may,
+     * leaves the elements beyond what `set()` read unspecified. So does one
+     * whose elements grow the instance's memory as they're read, as a getter
+     * that allocates an array does: the growth detaches the view that `set()`
+     * writes through, and the rest of its writes are dropped.
      */
     from<D extends DType>(values: ArrayLike<number>, dtype: D): SimdArray<D>;
     from<A extends ArrayLike<number>>(values: A): SimdArray<DTypeOf<A>>;
     from(values: ArrayLike<number>, dtype?: DType): SimdArray {
         const type = dtype ?? dtypeOf(values);
-        return new SimdArray(this.#heap, type, values.length).set(values);
+        return new SimdArray(this.#heap, type, values.length, false).set(
+            values
+        );
     }
 
     /**

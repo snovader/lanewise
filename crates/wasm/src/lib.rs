@@ -8,7 +8,7 @@
 #[cfg(all(target_arch = "wasm32", not(target_feature = "simd128")))]
 compile_error!("build for wasm32 with simd128, which .cargo/config.toml turns on unless RUSTFLAGS is set");
 
-use std::alloc::{Layout, alloc_zeroed, dealloc as std_dealloc};
+use std::alloc::{Layout, alloc as std_alloc, alloc_zeroed, dealloc as std_dealloc};
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -54,14 +54,27 @@ pub extern "C" fn alloc(size: usize, align: usize) -> *mut u8 {
     }
 }
 
-/// Frees memory from [`alloc`] with the same size and alignment.
+/// Frees memory from [`alloc`] or [`alloc_uninit`] with the same size and
+/// alignment.
 ///
 /// # Safety
-/// `ptr` must come from `alloc(size, align)` and not be freed twice.
+/// `ptr` must come from `alloc(size, align)` or `alloc_uninit(size, align)`,
+/// and not be freed twice.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dealloc(ptr: *mut u8, size: usize, align: usize) {
-    // SAFETY: alloc accepted this layout.
+    // SAFETY: alloc or alloc_uninit accepted this layout.
     unsafe { std_dealloc(ptr, Layout::from_size_align_unchecked(size.max(1), align)) }
+}
+
+/// [`alloc`] without zeroing: the bytes are whatever the memory held, for a
+/// caller that writes every one of them before reading any.
+#[unsafe(no_mangle)]
+pub extern "C" fn alloc_uninit(size: usize, align: usize) -> *mut u8 {
+    match Layout::from_size_align(size.max(1), align) {
+        // SAFETY: the layout has non-zero size.
+        Ok(layout) => unsafe { std_alloc(layout) },
+        Err(_) => core::ptr::null_mut(),
+    }
 }
 
 /// See [`ops::set_wide_limit_bytes`].

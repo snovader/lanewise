@@ -12,8 +12,9 @@ intent, not a requirement to preserve every detail.
   validates and runs bytecode, and `memory.rs` decides how linear memory grows;
   `crates/wasm` only exports them over linear-memory offsets. In TypeScript,
   `expr.ts` builds the expression graph, `compiler.ts` lowers it to bytecode,
-  `program.ts` runs bytecode, `array.ts` owns an allocation, `heap.ts` owns the
-  instance's memory, and `index.ts` is the API.
+  `program.ts` runs bytecode, `array.ts` owns an allocation, `cohort.ts` frees
+  those of forgotten arrays, `heap.ts` owns the instance's memory, and
+  `index.ts` is the API.
 - Search for existing implementations and related abstractions before adding
   code. Always consider reusability and where behavior belongs. Keep a helper
   local when its responsibility is local; share it when it has a coherent role
@@ -98,7 +99,14 @@ them: the author does.
   `snovader/no-readonly-types` reports it there.
 - Arrays and programs own WASM resources. Each frees them with `free()` and
   `Symbol.dispose`, and a FinalizationRegistry frees them if they're forgotten.
-  A new resource follows the same pattern.
+  A new resource follows the same pattern. Arrays share registrations in
+  cohorts, by `source/cohort.ts`: a registration and its `unregister()` cost
+  about 100 ns, more than twice the rest of creating and freeing a short array.
+  A registration without a token, never unregistered, only moves that cost to
+  the finalizer, and holds its memory until the event loop turns. A cohort of
+  one costs more than a registration, and a new WeakRef 300 ns in a synchronous
+  loop, as `results/array-cohorts.txt` says: arrays that can't share are
+  registered alone, and the open cohort is let go by a microtask.
 - A view of linear memory is detached when the memory grows, which any
   allocation may do. Code that keeps a view checks it before use, as `Heap` and
   `SimdArray.view()` do. Don't read `memory.buffer` on every call: V8's getter

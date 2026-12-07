@@ -257,7 +257,9 @@ them: the author does.
   `prepack` builds the package and refuses npm.
 - The library has no runtime dependencies. Adding one needs strong
   justification. The WebAssembly module links the `dlmalloc` crate, which std
-  links for wasm32 anyway, at the version that std pins.
+  links for wasm32 anyway, at the version that std pins. Nothing keeps the two
+  in step: with a new nightly in `rust-toolchain.toml`, check the version in the
+  toolchain's `library/Cargo.lock`, which the `rust-src` component has.
 
 ## Documentation
 

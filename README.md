@@ -242,15 +242,16 @@ library's times don't depend on V8's tiers.
   [results/cold-start.txt](results/cold-start.txt).
 - **First allocations.** Filling a fresh instance with 512 MiB of arrays that
   are kept took 220 ms in arrays of 1 KiB and 65 ms in arrays of 64 KiB, where
-  growing the memory by each request took 2.66 s and 514 ms: in V8, each grow
-  costs more after many earlier ones. Arrays of 1 MiB grew it in steps large
-  enough already, and took 51–56 ms either way. Arrays of 1 KiB now take
-  0.6–0.9× as long as `new Float64Array`, and larger ones 1.5–6× as long, as
-  their zeroing writes every page, where a Float64Array's pages stay untouched
-  until written. The memory held up to 55% more than the arrays after a fill of
-  16 or 128 MiB, and 13% after 512 MiB; on macOS, pages that weren't written
-  take no physical memory. The tables are in
-  [results/allocation.txt](results/allocation.txt).
+  growing the memory by each request took 2.66 s and 514 ms: in V8 on macOS,
+  each grow costs more after many earlier ones. Linux and Windows weren't
+  measured. Arrays of 1 MiB grew it in steps large enough already, and took
+  51–56 ms either way. Against `new Float64Array`, arrays of 1 KiB now take 0.8×
+  as long in fills of 128 and 512 MiB, and the same within noise in a fill of 16
+  MiB. Larger ones take 2.4–8× as long, as their zeroing writes every page,
+  where a Float64Array's pages stay untouched until written. The memory held up
+  to 55% more than the arrays after a fill of 16 or 128 MiB, and 13% after 512
+  MiB; on macOS, pages that weren't written take no physical memory. The tables
+  are in [results/allocation.txt](results/allocation.txt).
 - **Detached buffers.** Growing the library's memory detaches its old buffer,
   which in Node 26 makes V8 check typed arrays for detachment in the rest of the
   process. The JS loops above ran with that, as they would in an application

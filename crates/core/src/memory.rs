@@ -1,13 +1,14 @@
 //! How the allocator grows the instance's linear memory: by half its size, up
 //! to 64 MiB at a time, rather than by each request alone.
 //!
-//! In V8, a grow costs more the more grows came before it, when pages were
-//! written between them. Growing in proportion keeps the count of grows
-//! logarithmic in the memory's size, until the cap, and linear after it with a
-//! step large enough that the count stays small: from the module's initial 17
-//! pages, requests of a page reach 4 GiB in 79 grows, where growing by each
-//! request takes 65,519. The pages that a grow adds beyond the request stay in
-//! the allocator's free memory, for the allocations that follow.
+//! In V8 on macOS, where it was measured, a grow costs more the more grows came
+//! before it, when pages were written between them. Growing in proportion keeps
+//! the count of grows logarithmic in the memory's size, until the cap, and
+//! linear after it with a step large enough that the count stays small: from
+//! the module's initial 17 pages, requests of a page reach 4 GiB in 79 grows,
+//! where growing by each request takes 65,519. The pages that a grow adds
+//! beyond the request stay in the allocator's free memory, for the allocations
+//! that follow.
 //!
 //! The functions here are the policy, independent of the platform, so that
 //! they're tested natively; `crates/wasm` applies them with `memory.grow`.
@@ -15,8 +16,8 @@
 /// Bytes of a WebAssembly page.
 pub const PAGE_BYTES: usize = 64 * 1024;
 
-/// The most that one grow adds beyond the request: 64 MiB, which bounds the
-/// address space held beyond the arrays of a large memory.
+/// The most that one grow adds when the request is smaller: 64 MiB, which
+/// bounds the address space held beyond the arrays of a large memory.
 pub const MAX_STEP_PAGES: usize = 1024;
 
 /// The pages that a memory of `current` pages grows by for a request of

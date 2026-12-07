@@ -257,10 +257,10 @@ library's times don't depend on V8's tiers.
   MiB; on macOS, pages that weren't written take no physical memory. The tables
   are in [results/allocation.txt](results/allocation.txt).
 - **Copying in.** `from` doesn't zero an array before it copies into it. On
-  memory that a freed array released, that made it take 0.67–0.74× as long from
-  1,024 elements. At 16 elements the difference was within noise, as it was on
-  the fresh pages of new instances, where the cost is the OS bringing pages in.
-  Both builds were timed in 3 processes, in
+  memory that a freed array released, that made it take 0.67–0.75× as long from
+  1,024 elements, and at 16 elements the difference was within noise. On the
+  fresh pages of new instances, filling one with 256 arrays of 8,192 elements
+  took 0.90× as long. Both builds were timed in 3 processes, in
   [results/from-uninit.txt](results/from-uninit.txt).
 - **Detached buffers.** Growing the library's memory detaches its old buffer,
   which in Node 26 makes V8 check typed arrays for detachment in the rest of the

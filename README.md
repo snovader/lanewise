@@ -93,8 +93,11 @@ Arrays (`SimdArray<'f64' | 'f32' | 'i32'>`):
 - `free()` or `using` releases an array. A FinalizationRegistry frees arrays
   that are forgotten, but only eventually: after a garbage collection, once the
   event loop turns, and so never during a synchronous loop. Arrays created one
-  after another share a registration, up to 32 arrays or 64 KiB, so a forgotten
+  after another share a registration, up to 32 arrays or 16 KiB, so a forgotten
   array is freed only once those created beside it are freed or forgotten too.
+  An array that's kept keeps up to 16 KiB of the forgotten arrays beside it from
+  being freed, for as long as it's kept. An array of more than 8 KiB has a
+  registration of its own.
 
 Expressions (`simd.compile(build, { dtype?, inputs?, block? })`):
 
@@ -224,16 +227,17 @@ library's times don't depend on V8's tiers.
   2–4% slower, a reduction 6% slower at one element and up to 2% at more, and
   left the longer expression within 3%, by the comparison of both builds in one
   process in [results/vm-split-calls.txt](results/vm-split-calls.txt).
-- **Arrays.** Creating and freeing an `f64` array of 16 elements takes 40–48 ns,
-  against 115 ns for a `new Float64Array(16)`, and `from()` and `free()` 77–80
-  ns. One registration with the FinalizationRegistry per array made them 130 and
-  159 ns. `a * b + c` from and to Float64Arrays, with its four arrays created
-  and freed in each call, takes 530–611 ns at 16 elements, where it took 945,
-  against 150–220 ns for the JS loop and 250–300 ns with arrays that are kept
-  and filled with `set()`. Copying in and out then limits it: it's 1.05–1.22×
-  the JS loop's time from 1,024 to 2,048 elements, 1.4× at 3,072 and 4,096,
-  against the JS loop's fastest rounds, and 0.25× at 65,536. Both builds
-  compared in one process, and the tables, are in
+- **Arrays.** Creating and freeing an `f64` array of 16 elements takes 38–43 ns,
+  against 136 ns for a `new Float64Array(16)`, and `from()` and `free()` 63–74
+  ns. One registration with the FinalizationRegistry per array made them 131 and
+  160 ns. `a * b + c` from and to Float64Arrays, with its four arrays created
+  and freed in each call, takes 487–569 ns at 16 elements, where it took
+  938–959, against 196–214 ns for the JS loop and 254–288 ns with arrays that
+  are kept and filled with `set()`. Copying in and out then limits it: it's
+  1.25–1.30× the JS loop's time from 1,024 to 2,048 elements, 1.4–1.5× at 3,072
+  and 4,096, against the JS loop's fastest rounds, and 0.22× at 65,536. Arrays
+  of more than 8 KiB, which are registered alone, take 0.97–1.02× the time they
+  took. Both builds compared in one process, and the tables, are in
   [results/array-cohorts.txt](results/array-cohorts.txt).
 - **Throughput.** From 256 elements, compiled `a * b + c` runs 2.3–4.5× faster
   than JS's Turbofan loop, and sums 3.5–3.8× faster. `sqrt` limits the longer

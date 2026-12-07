@@ -54,14 +54,17 @@ function memoryBytes(instance: Lanewise): number {
     return probe.view().buffer.byteLength;
 }
 
-/** The pointers of new arrays of `length` elements, which are freed */
-function newPointers(instance: Lanewise, count: number, length: number): number[] {
-    using stack = new DisposableStack();
-    return Array.from({ length: count }, () => stack.use(instance.f64(length)).pointer);
-}
-
-function byValue(a: number, b: number): number {
-    return a - b;
+/**
+ * Creates `count` arrays of 16 elements, which it returns, and between them
+ * arrays of 8 KiB, which it forgets: each cohort holds both.
+ */
+function keepBesideForgotten(instance: Lanewise, count: number): SimdArray[] {
+    const kept: SimdArray[] = [];
+    for (let i = 0; i < count; i++) {
+        kept.push(instance.f64(16));
+        instance.f64(1024).fill(1);
+    }
+    return kept;
 }
 
 type Step =
@@ -70,9 +73,9 @@ type Step =
     | { kind: 'collect' };
 
 /**
- * Lengths of up to 64 elements share cohorts of 32 arrays, and those of 2,048
- * to 12,000 cohorts of fewer arrays, or one of their own from 64 KiB: 8,192
- * f64 or 16,384 f32 or i32 elements.
+ * Lengths of up to 64 elements share cohorts of 32 arrays, and those of 256
+ * to 6,000 cohorts of fewer arrays, or are registered alone from 8 KiB and 1
+ * element: 1,025 f64 or 2,049 f32 or i32 elements.
  */
 const step: fc.Arbitrary<Step> = fc.oneof(
     {
@@ -80,7 +83,7 @@ const step: fc.Arbitrary<Step> = fc.oneof(
         arbitrary: fc.record({
             kind: fc.constant('create' as const),
             type: dtype,
-            length: fc.oneof(fc.nat({ max: 64 }), fc.integer({ min: 2048, max: 12_000 }))
+            length: fc.oneof(fc.nat({ max: 64 }), fc.integer({ min: 256, max: 6000 }))
         })
     },
     { weight: 2, arbitrary: fc.record({ kind: fc.constant('free' as const), at: fc.nat() }) },
@@ -169,9 +172,9 @@ describe('freeing arrays', () => {
         const before = memoryBytes(instance);
 
         for (let round = 0; round < 16; round++) {
-            // 2 MiB of arrays of 32 KiB, which share cohorts, and 2 MiB of
-            // arrays of 1 MiB, which have one each
-            forget(instance, 64, 4096);
+            // 2 MiB of arrays of 8 KiB, which share cohorts, and 2 MiB of
+            // arrays of 1 MiB, which are registered alone
+            forget(instance, 256, 1024);
             forget(instance, 2, 128 * 1024);
             await collectGarbage();
         }
@@ -179,45 +182,55 @@ describe('freeing arrays', () => {
         expect(memoryBytes(instance) - before).toBeLessThan(16 * MiB);
     });
 
-    // In a new instance, the allocator gives new arrays the blocks freed at
-    // the lowest addresses before memory that it hasn't used: they take the
-    // memory of the forgotten arrays only if the registry freed those.
-    it('frees the arrays forgotten last, though none is created after them', async () => {
+    // A new array of 32 MiB grows the memory unless it can take the memory
+    // of the one forgotten before it, which the registry must have freed
+    it('frees the array forgotten last, though none is created after it', async () => {
         const instance = await Lanewise.load();
-        const forgotten = forget(instance, 3, 16);
+        const length = 4 * MiB;
+        forget(instance, 1, length);
         await collectGarbage();
+        const before = memoryBytes(instance);
+        using again = instance.f64(length);
 
-        expect(newPointers(instance, 3, 16).toSorted(byValue)).toStrictEqual(
-            forgotten.toSorted(byValue)
-        );
+        expect(memoryBytes(instance) - before).toBeLessThan(length * BYTES[again.dtype]);
     });
 
     it('never frees the memory of a freed array again, once another array holds it', async () => {
         const instance = await Lanewise.load();
         const pointer = freeBesideForgotten(instance);
-        // An array of more than 64 KiB closes the open cohort
-        instance.f64(9000).free();
-        using holder = instance.f64(16).fill(3);
-        await collectGarbage();
+        // The end of the job closes the open cohort
+        await Promise.resolve();
         using stack = new DisposableStack();
+        const holders = Array.from({ length: 8 }, () => stack.use(instance.f64(16).fill(3)));
+        await collectGarbage();
         const added = Array.from({ length: 8 }, () => stack.use(instance.f64(16)));
 
-        // The precondition: the allocator gave the freed block to the holder
-        expect(holder.pointer).toBe(pointer);
-        expectDisjoint([holder, ...added]);
-        expect([...holder.view()]).toStrictEqual(new Array<number>(16).fill(3));
+        // The precondition: the allocator gave the freed block to a holder
+        expect(holders.map(holder => holder.pointer)).toContain(pointer);
+        expectDisjoint([...holders, ...added]);
+        for (const holder of holders) {
+            expectSameElements(holder.view(), new Array<number>(16).fill(3));
+        }
     });
 
-    it('frees arrays forgotten beside a live one once it is freed', async () => {
+    // Freed arrays that stay reachable must not keep their cohorts, and the
+    // 2 MiB of arrays forgotten beside them in each round, from being freed
+    it('frees arrays forgotten beside kept ones once those are freed', async () => {
         const instance = await Lanewise.load();
-        const forgotten = forget(instance, 2, 16);
-        const live = instance.f64(32);
-        await collectGarbage();
-        live.free();
-        await collectGarbage();
+        const before = memoryBytes(instance);
+        const freed: SimdArray[] = [];
 
-        expect(newPointers(instance, 2, 16).toSorted(byValue)).toStrictEqual(
-            forgotten.toSorted(byValue)
-        );
+        for (let round = 0; round < 8; round++) {
+            const kept = keepBesideForgotten(instance, 256);
+            await collectGarbage();
+            for (const array of kept) {
+                array.free();
+                freed.push(array);
+            }
+            await collectGarbage();
+        }
+
+        expect(memoryBytes(instance) - before).toBeLessThan(8 * MiB);
+        expect(freed.every(array => array.freed)).toBe(true);
     });
 });

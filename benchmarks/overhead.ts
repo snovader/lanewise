@@ -163,8 +163,9 @@ function createAndFree(simd: Lanewise, length: number): () => void {
  * Creates an array and frees the one that the call before created, so that
  * an array is always live: arrays that are freed together, as
  * `createAndFree()`'s, let their cohort take new ones in their slots, and
- * these make the instance open a cohort every 32 arrays, or every one at
- * 65,536 elements, and unregister one as its last array is freed.
+ * these make the instance open a cohort every 32 arrays at 16 elements,
+ * every 2 at 1,024 and every one at 65,536, and unregister one as its last
+ * array is freed.
  */
 function replaceOneBefore(simd: Lanewise, length: number): () => void {
     let before = simd.f64(length);

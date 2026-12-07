@@ -101,9 +101,12 @@ them: the author does.
   `Symbol.dispose`, and a FinalizationRegistry frees them if they're forgotten.
   A new resource follows the same pattern. Arrays share registrations in
   cohorts, by `source/cohort.ts`: a registration and its `unregister()` cost
-  about 100 ns, three times the rest of creating and freeing a short array. A
-  registration without a token, never unregistered, only moves that cost to the
-  finalizer, and holds its memory until the event loop turns.
+  about 100 ns, more than twice the rest of creating and freeing a short array.
+  A registration without a token, never unregistered, only moves that cost to
+  the finalizer, and holds its memory until the event loop turns. A cohort of
+  one costs more than a registration, and a new WeakRef 300 ns in a synchronous
+  loop, as `results/array-cohorts.txt` says: arrays that can't share are
+  registered alone, and the open cohort is let go by a microtask.
 - A view of linear memory is detached when the memory grows, which any
   allocation may do. Code that keeps a view checks it before use, as `Heap` and
   `SimdArray.view()` do. Don't read `memory.buffer` on every call: V8's getter

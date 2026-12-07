@@ -7,42 +7,62 @@ import type { Heap } from './heap.ts';
 const CAPACITY = 32;
 
 /**
- * A cohort takes no more arrays once its arrays hold this many bytes, so that
- * a forgotten array keeps at most about this much memory of other forgotten
- * arrays from being freed. An array of more bytes has a cohort of its own:
- * its allocation costs more than a registration then.
+ * A cohort takes no more arrays once its arrays hold this many bytes. An
+ * array that isn't freed holds its cohort, so while it's kept, it keeps at
+ * most this many bytes of the forgotten arrays beside it from being freed.
  */
-const MAX_BYTES = 64 * 1024;
+const MAX_BYTES = 16 * 1024;
+
+/**
+ * An array of more bytes is registered alone. Two of them can't share a
+ * cohort, and a cohort of one costs more than a registration.
+ */
+const MAX_SHARED_BYTES = MAX_BYTES / 2;
+
+/**
+ * What frees an array's allocation if the array is forgotten: a cohort it
+ * shares, or a registration of its own.
+ */
+export interface Registration {
+    /** Takes a slot for an allocation, and returns its index. */
+    add(pointer: number, bytes: number): number;
+    /** Frees the allocation in `slot`, which must not have been freed. */
+    free(slot: number): void;
+}
 
 /**
  * The allocations of a cohort's arrays, which the registry holds and frees
  * once the cohort is unreachable. A slot's pointer is 0 unless an array that
- * hasn't been freed holds it: `alloc` never returns 0.
+ * hasn't been freed holds it: `alloc` never returns 0. The arrays grow as
+ * slots are taken: two filled arrays of 32 took 150 ns for each cohort, more
+ * than a registration.
  */
 class Slots {
     readonly heap: Heap;
-    readonly pointers: number[] = new Array<number>(CAPACITY).fill(0);
-    readonly bytes: number[] = new Array<number>(CAPACITY).fill(0);
+    readonly pointers: number[] = [];
+    readonly bytes: number[] = [];
 
     constructor(heap: Heap) {
         this.heap = heap;
     }
 }
 
-const registry = new FinalizationRegistry<Slots>(release);
+const cohorts = new FinalizationRegistry<Slots>(releaseSlots);
+const lones = new FinalizationRegistry<Lone>(releaseLone);
 
 /**
  * Arrays created one after another, which share one registration: a
- * registration and its `unregister()` cost about 100 ns, six times what
- * `alloc` and `dealloc` cost. Each array holds its cohort, so the cohort is
- * unreachable once every array of it that wasn't freed is unreachable, and
- * the registry then frees those arrays. An array that's freed lets go of it.
+ * registration and its `unregister()` cost about 100 ns, more than twice the
+ * rest of creating and freeing a short array. Each array holds its cohort, so
+ * the cohort is unreachable once every array of it that wasn't freed is
+ * unreachable, and the registry then frees those arrays. An array that's
+ * freed lets go of it.
  *
  * Once all its arrays are freed, the open cohort takes new ones in their
  * slots, and a closed one unregisters, so that arrays that are freed cost the
  * registry nothing in the end.
  */
-export class Cohort {
+class Cohort implements Registration {
     readonly #slots: Slots;
     /** Slots taken since the cohort was last empty */
     #count = 0;
@@ -54,7 +74,7 @@ export class Cohort {
 
     constructor(heap: Heap) {
         this.#slots = new Slots(heap);
-        registry.register(this, this.#slots, this.#slots);
+        cohorts.register(this, this.#slots, this.#slots);
     }
 
     /** Whether an array of `bytes` may join; an empty cohort takes any. */
@@ -65,7 +85,6 @@ export class Cohort {
         );
     }
 
-    /** Takes the next slot for an allocation, and returns its index. */
     add(pointer: number, bytes: number): number {
         const slot = this.#count;
         this.#slots.pointers[slot] = pointer;
@@ -76,7 +95,6 @@ export class Cohort {
         return slot;
     }
 
-    /** Frees the allocation in `slot`, which must not have been freed. */
     free(slot: number): void {
         const slots = this.#slots;
         slots.heap.free(slots.pointers[slot], slots.bytes[slot]);
@@ -87,9 +105,15 @@ export class Cohort {
         }
     }
 
-    /** Takes no more arrays: the instance has opened another cohort. */
+    /**
+     * Takes no more arrays: the instance has opened another cohort, or the
+     * job that opened this one has ended.
+     */
     close(): void {
         this.#open = false;
+        if (this.#live === 0) {
+            cohorts.unregister(this.#slots);
+        }
     }
 
     /**
@@ -101,45 +125,96 @@ export class Cohort {
             this.#count = 0;
             this.#bytes = 0;
         } else {
-            registry.unregister(this.#slots);
+            cohorts.unregister(this.#slots);
         }
     }
 }
 
 /**
- * The cohorts of one instance's arrays. The open cohort is held weakly, so
- * that the arrays forgotten in it are freed even if no array is created
- * after them.
+ * The registration of an array of more than `MAX_SHARED_BYTES`, which has one
+ * of its own, and which the registry holds and frees once the array is
+ * unreachable.
+ */
+class Lone implements Registration {
+    readonly #heap: Heap;
+    #pointer = 0;
+    #bytes = 0;
+
+    constructor(heap: Heap, array: object) {
+        this.#heap = heap;
+        lones.register(array, this, this);
+    }
+
+    add(pointer: number, bytes: number): number {
+        this.#pointer = pointer;
+        this.#bytes = bytes;
+        return 0;
+    }
+
+    free(): void {
+        lones.unregister(this);
+        this.release();
+    }
+
+    release(): void {
+        this.#heap.free(this.#pointer, this.#bytes);
+    }
+}
+
+/**
+ * The registrations of one instance's arrays. The open cohort is held until
+ * the job that opened it ends, when a microtask closes it, so that the arrays
+ * forgotten in it are freed even if no array is created after them. A WeakRef
+ * would keep it as long, as V8 keeps a WeakRef's target until the job ends,
+ * but a new WeakRef took 300 ns in a synchronous loop.
  */
 export class Cohorts {
     readonly heap: Heap;
-    #open: WeakRef<Cohort> | null = null;
+    #open: Cohort | null = null;
+    readonly #endJob = (): void => {
+        this.#open?.close();
+        this.#open = null;
+    };
 
     constructor(heap: Heap) {
         this.heap = heap;
     }
 
-    /** The cohort for a new array of `bytes`, which it must then add. */
-    cohortFor(bytes: number): Cohort {
-        const cohort = this.#open?.deref();
-        if (cohort !== undefined && cohort.admits(bytes)) {
+    /**
+     * The registration for a new array of `bytes`, which must then add its
+     * allocation to it.
+     */
+    registrationFor(array: object, bytes: number): Registration {
+        if (bytes > MAX_SHARED_BYTES) {
+            return new Lone(this.heap, array);
+        }
+        const cohort = this.#open;
+        if (cohort != null && cohort.admits(bytes)) {
             return cohort;
         }
         return this.#replace(cohort);
     }
 
-    #replace(previous: Cohort | undefined): Cohort {
-        previous?.close();
+    #replace(previous: Cohort | null): Cohort {
+        if (previous == null) {
+            queueMicrotask(this.#endJob);
+        } else {
+            previous.close();
+        }
         const cohort = new Cohort(this.heap);
-        this.#open = new WeakRef(cohort);
+        this.#open = cohort;
         return cohort;
     }
 }
 
-function release({ heap, pointers, bytes }: Slots): void {
-    for (let slot = 0; slot < CAPACITY; slot++) {
+function releaseSlots({ heap, pointers, bytes }: Slots): void {
+    for (let slot = 0; slot < pointers.length; slot++) {
         if (pointers[slot] !== 0) {
             heap.free(pointers[slot], bytes[slot]);
         }
     }
+}
+
+function releaseLone(lone: Lone): void {
+    lone.release();
 }

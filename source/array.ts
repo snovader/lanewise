@@ -1,6 +1,6 @@
 // Arrays that live in WASM linear memory.
 
-import type { Cohort, Cohorts } from './cohort.ts';
+import type { Cohorts, Registration } from './cohort.ts';
 import type { Heap } from './heap.ts';
 
 export type DType = 'f64' | 'f32' | 'i32';
@@ -23,8 +23,8 @@ export class SimdArray<D extends DType = DType> {
     readonly #heap: Heap;
     /** The byte offset, 0 once freed */
     #pointer: number;
-    /** The cohort that frees the array if it's forgotten, null once freed */
-    #cohort: Cohort | null;
+    /** What frees the array if it's forgotten, null once freed */
+    #registration: Registration | null;
     readonly #slot: number;
     #view: TypedArrayOf<D> | null = null;
 
@@ -40,14 +40,14 @@ export class SimdArray<D extends DType = DType> {
         const bytes = length * BYTES[dtype];
         const heap = cohorts.heap;
         const pointer = zeroed ? heap.alloc(bytes) : heap.allocUninit(bytes);
-        const cohort = cohorts.cohortFor(bytes);
+        const registration = cohorts.registrationFor(this, bytes);
 
         this.dtype = dtype;
         this.length = length;
         this.#heap = heap;
         this.#pointer = pointer;
-        this.#cohort = cohort;
-        this.#slot = cohort.add(pointer, bytes);
+        this.#registration = registration;
+        this.#slot = registration.add(pointer, bytes);
     }
 
     /** The byte offset in linear memory. Throws once freed. */
@@ -68,7 +68,7 @@ export class SimdArray<D extends DType = DType> {
     }
 
     get freed(): boolean {
-        return this.#cohort === null;
+        return this.#registration == null;
     }
 
     /**
@@ -107,12 +107,12 @@ export class SimdArray<D extends DType = DType> {
     }
 
     free(): void {
-        const cohort = this.#cohort;
-        if (cohort === null) {
+        const registration = this.#registration;
+        if (registration == null) {
             return;
         }
-        cohort.free(this.#slot);
-        this.#cohort = null;
+        registration.free(this.#slot);
+        this.#registration = null;
         this.#pointer = 0;
         this.#view = null;
     }

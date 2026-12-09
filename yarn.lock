@@ -597,58 +597,58 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@tsrs/darwin-arm64@npm:7.1.0-beta.tsrs9":
-  version: 7.1.0-beta.tsrs9
-  resolution: "@tsrs/darwin-arm64@npm:7.1.0-beta.tsrs9"
+"@tsrs/darwin-arm64@npm:7.1.0-rc.1":
+  version: 7.1.0-rc.1
+  resolution: "@tsrs/darwin-arm64@npm:7.1.0-rc.1"
   conditions: os=darwin & cpu=arm64
   languageName: node
   linkType: hard
 
-"@tsrs/darwin-x64@npm:7.1.0-beta.tsrs9":
-  version: 7.1.0-beta.tsrs9
-  resolution: "@tsrs/darwin-x64@npm:7.1.0-beta.tsrs9"
+"@tsrs/darwin-x64@npm:7.1.0-rc.1":
+  version: 7.1.0-rc.1
+  resolution: "@tsrs/darwin-x64@npm:7.1.0-rc.1"
   conditions: os=darwin & cpu=x64
   languageName: node
   linkType: hard
 
-"@tsrs/linux-arm64-gnu@npm:7.1.0-beta.tsrs9":
-  version: 7.1.0-beta.tsrs9
-  resolution: "@tsrs/linux-arm64-gnu@npm:7.1.0-beta.tsrs9"
+"@tsrs/linux-arm64-gnu@npm:7.1.0-rc.1":
+  version: 7.1.0-rc.1
+  resolution: "@tsrs/linux-arm64-gnu@npm:7.1.0-rc.1"
   conditions: os=linux & cpu=arm64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@tsrs/linux-arm64-musl@npm:7.1.0-beta.tsrs9":
-  version: 7.1.0-beta.tsrs9
-  resolution: "@tsrs/linux-arm64-musl@npm:7.1.0-beta.tsrs9"
+"@tsrs/linux-arm64-musl@npm:7.1.0-rc.1":
+  version: 7.1.0-rc.1
+  resolution: "@tsrs/linux-arm64-musl@npm:7.1.0-rc.1"
   conditions: os=linux & cpu=arm64 & libc=musl
   languageName: node
   linkType: hard
 
-"@tsrs/linux-x64-gnu@npm:7.1.0-beta.tsrs9":
-  version: 7.1.0-beta.tsrs9
-  resolution: "@tsrs/linux-x64-gnu@npm:7.1.0-beta.tsrs9"
+"@tsrs/linux-x64-gnu@npm:7.1.0-rc.1":
+  version: 7.1.0-rc.1
+  resolution: "@tsrs/linux-x64-gnu@npm:7.1.0-rc.1"
   conditions: os=linux & cpu=x64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@tsrs/linux-x64-musl@npm:7.1.0-beta.tsrs9":
-  version: 7.1.0-beta.tsrs9
-  resolution: "@tsrs/linux-x64-musl@npm:7.1.0-beta.tsrs9"
+"@tsrs/linux-x64-musl@npm:7.1.0-rc.1":
+  version: 7.1.0-rc.1
+  resolution: "@tsrs/linux-x64-musl@npm:7.1.0-rc.1"
   conditions: os=linux & cpu=x64 & libc=musl
   languageName: node
   linkType: hard
 
-"@tsrs/win32-arm64@npm:7.1.0-beta.tsrs9":
-  version: 7.1.0-beta.tsrs9
-  resolution: "@tsrs/win32-arm64@npm:7.1.0-beta.tsrs9"
+"@tsrs/win32-arm64@npm:7.1.0-rc.1":
+  version: 7.1.0-rc.1
+  resolution: "@tsrs/win32-arm64@npm:7.1.0-rc.1"
   conditions: os=win32 & cpu=arm64
   languageName: node
   linkType: hard
 
-"@tsrs/win32-x64@npm:7.1.0-beta.tsrs9":
-  version: 7.1.0-beta.tsrs9
-  resolution: "@tsrs/win32-x64@npm:7.1.0-beta.tsrs9"
+"@tsrs/win32-x64@npm:7.1.0-rc.1":
+  version: 7.1.0-rc.1
+  resolution: "@tsrs/win32-x64@npm:7.1.0-rc.1"
   conditions: os=win32 & cpu=x64
   languageName: node
   linkType: hard
@@ -942,7 +942,7 @@ __metadata:
     oxfmt: "npm:^0.81.0"
     oxlint: "npm:^1.96.0"
     rolldown: "npm:^1.3.4"
-    tsrs: "npm:^7.1.0-beta"
+    tsrs: "npm:^7.1.0-rc.1"
     typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
@@ -1251,18 +1251,18 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tsrs@npm:^7.1.0-beta":
-  version: 7.1.0-beta.tsrs9
-  resolution: "tsrs@npm:7.1.0-beta.tsrs9"
+"tsrs@npm:^7.1.0-rc.1":
+  version: 7.1.0-rc.1
+  resolution: "tsrs@npm:7.1.0-rc.1"
   dependencies:
-    "@tsrs/darwin-arm64": "npm:7.1.0-beta.tsrs9"
-    "@tsrs/darwin-x64": "npm:7.1.0-beta.tsrs9"
-    "@tsrs/linux-arm64-gnu": "npm:7.1.0-beta.tsrs9"
-    "@tsrs/linux-arm64-musl": "npm:7.1.0-beta.tsrs9"
-    "@tsrs/linux-x64-gnu": "npm:7.1.0-beta.tsrs9"
-    "@tsrs/linux-x64-musl": "npm:7.1.0-beta.tsrs9"
-    "@tsrs/win32-arm64": "npm:7.1.0-beta.tsrs9"
-    "@tsrs/win32-x64": "npm:7.1.0-beta.tsrs9"
+    "@tsrs/darwin-arm64": "npm:7.1.0-rc.1"
+    "@tsrs/darwin-x64": "npm:7.1.0-rc.1"
+    "@tsrs/linux-arm64-gnu": "npm:7.1.0-rc.1"
+    "@tsrs/linux-arm64-musl": "npm:7.1.0-rc.1"
+    "@tsrs/linux-x64-gnu": "npm:7.1.0-rc.1"
+    "@tsrs/linux-x64-musl": "npm:7.1.0-rc.1"
+    "@tsrs/win32-arm64": "npm:7.1.0-rc.1"
+    "@tsrs/win32-x64": "npm:7.1.0-rc.1"
   dependenciesMeta:
     "@tsrs/darwin-arm64":
       optional: true
@@ -1283,7 +1283,7 @@ __metadata:
   bin:
     tsrs: ./bin/tsrs
     tsrs-lint: ./bin/tsrs-lint
-  checksum: 10c0/ee2c39f94ee9fca0bc9b776378c4ca07a979b4e07e91561965f1410d8a901b3596305a771b66021d0d5ab948c588a4e945e0d632a912ef80d4c859a23da00a3b
+  checksum: 10c0/f81cd22d38d0367d245cdd9254fc10731a589c30c81f6202665cb697e468da42d1119f0075ba16073459565224fe489c0ae065dec771e8baec1f3b461b2a9004
   languageName: node
   linkType: hard
 

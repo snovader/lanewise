@@ -5,16 +5,10 @@ the fastest and median round, the interquartile range as a share of the median, 
 (Use `node --trace-warnings ...` to show where the warning was created)
 
 load an instance: 32 rounds, by the median round (a call of 1 µs or more)
-                       fastest     median   spread    ratio   95% interval        heap     buffers
-  from the file         348 µs     362 µs    59.8%    1.00×                   22,406 B   140,362 B
-  from bytes            286 µs     410 µs    52.0%    0.84×      0.82–0.88    15,577 B         4 B
-  from a module        34.2 µs    37.5 µs    10.4%    0.10×     0.097–0.11    15,093 B         4 B
-  from the file A/A     338 µs     514 µs    14.4%    1.44×      1.38–1.50    22,421 B   140,362 B
-  from bytes: two modes, 16 rounds near 292 µs and 16 near 506 µs
-  from the file: its rounds ran near 631 µs when 3rd in a round, after from a module, and near 358 µs otherwise: a group without from a module would show whether it causes it
-  from bytes: its rounds ran near 534 µs when 1st in a round, after from a module, and near 297 µs otherwise: a group without from a module would show whether it causes it
-  from a module: its rounds ran near 45.2 µs when 3rd in a round, after from the file, and near 36.6 µs otherwise: a group without from the file would show whether it causes it
-  from the file A/A: its rounds ran near 361 µs when 4th in a round, after from the file, and near 532 µs otherwise: a group without from the file would show whether it causes it
+                         fastest     median   spread    ratio   95% interval        heap     buffers
+  Lanewise.load()        39.6 µs    52.8 µs    20.1%    1.00×                   15,711 B         4 B
+  Lanewise.load() A/A    44.6 µs    49.8 µs     8.5%    0.98×      0.87–1.10    15,715 B         4 B
+  This group is from a later run, of --sample-ms 5 --filter 'load an instance', on the same machine and Node: Lanewise.load() takes no module any more, and instantiates the one that the library's import compiled. Before, it took 362 µs from the file, 410 µs from bytes and 37.5 µs from a compiled module, by the median.
 
 compile an expression, and free it: 40 rounds, by the median round (a call of 1 µs or more)
                            fastest     median   spread    ratio   95% interval        heap     buffers

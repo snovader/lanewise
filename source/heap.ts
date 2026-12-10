@@ -5,7 +5,7 @@
 // A source phase import gives the compiled module, which every instance shares.
 // The runtime finds and loads it, or the bundler of an application does.
 // oxlint-disable-next-line import/no-relative-parent-imports -- dist/ is where the build writes the module, for the source and the bundle alike
-import source defaultModule from '../dist/lanewise.wasm';
+import source wasmModule from '../dist/lanewise.wasm';
 
 /** The exports of dist/lanewise.wasm; pointers are byte offsets. */
 export interface Exports {
@@ -69,61 +69,16 @@ type Ternary = (
 type Sum = (a: number, len: number) => number;
 type Dot = (a: number, b: number, len: number) => number;
 
-/**
- * Where to load the WASM module from: bytes, a compiled module, a URL, or a
- * string that is an absolute URL or a file path.
- */
-export type WasmSource = BufferSource | WebAssembly.Module | URL | string;
-
 /** Arrays and buffers are aligned for v128 loads. */
 export const ALIGN = 16;
 
 /** The largest `usize` on wasm32: JS passes `alloc` its size modulo 2^32. */
 const MAX_ALLOC_BYTES = 2 ** 32 - 1;
 
-export async function instantiate(
-    source: WasmSource = defaultModule
-): Promise<Exports> {
-    const module =
-        source instanceof WebAssembly.Module
-            ? source
-            : await WebAssembly.compile(await readBytes(source));
-    const instance = await WebAssembly.instantiate(module, {});
+/** A new instance of the module, with linear memory of its own */
+export async function instantiate(): Promise<Exports> {
+    const instance = await WebAssembly.instantiate(wasmModule, {});
     return instance.exports as unknown as Exports;
-}
-
-async function readBytes(
-    source: BufferSource | URL | string
-): Promise<BufferSource> {
-    if (!(source instanceof URL) && typeof source !== 'string') {
-        return source;
-    }
-    const url = await urlOf(source);
-    if (url.protocol === 'file:') {
-        const { readFile } = await import('node:fs/promises');
-        return new Uint8Array(await readFile(url));
-    }
-    const response = await fetch(url);
-    if (!response.ok) {
-        throw new Error(`failed to fetch ${url}: ${response.status}`);
-    }
-    return response.arrayBuffer();
-}
-
-/**
- * A string is an absolute URL, or else a file path, which Node resolves
- * against the working directory. A Windows path such as `C:\x.wasm` parses
- * as a URL whose scheme is its drive letter, so a one-letter scheme is a path.
- */
-async function urlOf(source: URL | string): Promise<URL> {
-    if (source instanceof URL) {
-        return source;
-    }
-    if (URL.canParse(source) && !/^[a-z]:/i.test(source)) {
-        return new URL(source);
-    }
-    const { pathToFileURL } = await import('node:url');
-    return pathToFileURL(source);
 }
 
 /**

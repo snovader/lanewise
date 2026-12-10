@@ -4,7 +4,7 @@ import { SimdArray, type DType } from './array.ts';
 import { Cohorts } from './cohort.ts';
 import { compileGraph } from './compiler.ts';
 import { Expr, Graph, Reduction } from './expr.ts';
-import { instantiate, Heap, type Exports, type WasmSource } from './heap.ts';
+import { instantiate, Heap, type Exports } from './heap.ts';
 import {
     checkOperation,
     checkStatus,
@@ -20,17 +20,12 @@ import {
 
 export { SimdArray, type DType, type TypedArrayOf } from './array.ts';
 export { Expr, Reduction, type Operand } from './expr.ts';
-export type { Exports, WasmSource } from './heap.ts';
+export type { Exports } from './heap.ts';
 export {
     ElementwiseProgram,
     ReductionProgram,
     type ProgramOptions
 } from './program.ts';
-
-export interface LoadOptions {
-    /** The WASM module; defaults to dist/lanewise.wasm next to source/. */
-    wasm?: WasmSource;
-}
 
 export interface CompileOptions<D extends DType> extends ProgramOptions {
     /** Element type of the arrays the program runs on; default `'f64'`. */
@@ -83,8 +78,9 @@ export class Lanewise {
         this.#kernels = kernelsOf(exports);
     }
 
-    static async load(options: LoadOptions = {}): Promise<Lanewise> {
-        return new Lanewise(await instantiate(options.wasm));
+    /** A new instance of the package's module, `dist/lanewise.wasm`. */
+    static async load(): Promise<Lanewise> {
+        return new Lanewise(await instantiate());
     }
 
     /** A zero-filled `f64` array in linear memory. */

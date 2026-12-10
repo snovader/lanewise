@@ -253,9 +253,18 @@ them: the author does.
   files' names.
 - `yarn build` bundles `source/index.ts` into `dist/index.js` with rolldown,
   writes `dist/lanewise.wasm` with `scripts/build-wasm.ts`, and the declarations
-  with `tsc -p tsconfig.dist.json`. `yarn build:wasm` rebuilds only the WASM
-  module. `Lanewise.load()` reads the module beside the bundle by default, and
-  the tests and benchmarks need it.
+  with `tsrs -p tsconfig.dist.json`: TypeScript 7.0's `tsc` doesn't parse
+  `import source`. `yarn build:wasm` rebuilds only the WASM module.
+- `source/heap.ts` imports the module beside the bundle in its source phase,
+  with `import source`, so importing the library needs `dist/lanewise.wasm`, as
+  the tests and benchmarks do. The import is static, for an application's
+  bundler to find, and external in rolldown's bundle, which keeps its specifier
+  as written: `../dist/lanewise.wasm` is the same file from `dist/index.js` as
+  from `source/heap.ts`. Bundled, rolldown would compile a hashed copy of it
+  synchronously. Node parses the syntax and loads `.wasm` without a flag in
+  24.12, the oldest that was tried, and not in 22. The module is compiled during
+  the import rather than in `Lanewise.load()`, and the two together take as long
+  as before, by `results/source-import.txt`.
 - The package's `exports` name the TypeScript source, which Node doesn't strip
   in `node_modules`, so the published package's `publishConfig` names the bundle
   and its declarations. The `lanewise-dist` condition resolves the package to

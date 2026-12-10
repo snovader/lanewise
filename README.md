@@ -62,12 +62,15 @@ alpha.run(simd.i32(2), pixels); // wraps like (Math.imul(p >>> 24, 3) + 1) | 0
 
 ## API
 
-`Lanewise.load({ wasm? })` instantiates the module. `wasm` is the module's
-bytes, a `WebAssembly.Module`, a `URL`, or a string. A string is an absolute
-URL, such as `file:///…` or `https://…`, or else a file path, which resolves
-against the working directory. Each instance has its own linear memory, and
-arrays and programs belong to the instance that created them. Passing an array
-to another instance, or to its programs, throws a `TypeError`.
+`Lanewise.load({ wasm? })` instantiates the module. By default that's the
+package's own, which the library imports in its source phase, with
+`import source`: the runtime loads it with the library, or an application's
+bundler does, and every instance shares the compiled module. `wasm` names
+another: the module's bytes, a `WebAssembly.Module`, a `URL`, or a string. A
+string is an absolute URL, such as `file:///…` or `https://…`, or else a file
+path, which resolves against the working directory. Each instance has its own
+linear memory, and arrays and programs belong to the instance that created them.
+Passing an array to another instance, or to its programs, throws a `TypeError`.
 
 Arrays (`SimdArray<'f64' | 'f32' | 'i32'>`):
 
@@ -165,8 +168,8 @@ wide. A negative number or NaN throws a `RangeError`.
 ## Commands
 
 The build needs the nightly toolchain in `rust-toolchain.toml` (rustup installs
-it). The library runs on Node 24 or newer, and the development tools need
-Node 26.
+it). The library runs on Node 24.12 or newer, which loads WebAssembly by a
+source phase import, and the development tools need Node 26.
 
 ```sh
 yarn install

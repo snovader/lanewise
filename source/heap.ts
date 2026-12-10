@@ -1,5 +1,12 @@
 // The WASM instance and its linear memory.
 
+// The module that `yarn build` writes, beside the bundle: the same file from
+// `source/heap.ts`, in this repository, and from the published `dist/index.js`.
+// A source phase import gives the compiled module, which every instance shares.
+// The runtime finds and loads it, or the bundler of an application does.
+// oxlint-disable-next-line import/no-relative-parent-imports -- dist/ is where the build writes the module, for the source and the bundle alike
+import source defaultModule from '../dist/lanewise.wasm';
+
 /** The exports of dist/lanewise.wasm; pointers are byte offsets. */
 export interface Exports {
     memory: WebAssembly.Memory;
@@ -68,10 +75,6 @@ type Dot = (a: number, b: number, len: number) => number;
  */
 export type WasmSource = BufferSource | WebAssembly.Module | URL | string;
 
-// The module that `yarn build` writes, beside the bundle: the same file from
-// `source/heap.ts`, in this repository, and from the published `dist/index.js`
-const DEFAULT_WASM = new URL('../dist/lanewise.wasm', import.meta.url);
-
 /** Arrays and buffers are aligned for v128 loads. */
 export const ALIGN = 16;
 
@@ -79,7 +82,7 @@ export const ALIGN = 16;
 const MAX_ALLOC_BYTES = 2 ** 32 - 1;
 
 export async function instantiate(
-    source: WasmSource = DEFAULT_WASM
+    source: WasmSource = defaultModule
 ): Promise<Exports> {
     const module =
         source instanceof WebAssembly.Module

@@ -1,6 +1,6 @@
 // The arrays that the benchmarks run on: the same values in JS-owned typed
 // arrays and in linear memory, in several sets that a variant takes in turn.
-import { compiledCopy } from 'benk';
+import { compiledCopy } from '@snovader/benk';
 import type { Lanewise, SimdArray } from 'lanewise';
 
 /**

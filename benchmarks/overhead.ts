@@ -5,7 +5,7 @@
 //
 // Run: yarn bench:overhead, with benk's options after it, such as
 // --filter 'elements$' for the calls alone.
-import { bench, compiledCopy, inTurn, type Group } from 'benk';
+import { bench, compiledCopy, inTurn, type Group } from '@snovader/benk';
 import { Lanewise, type Expr, type SimdArray } from 'lanewise';
 import { mulAddLoop, EXPRESSION_GROUPS } from './expression-groups.ts';
 import {

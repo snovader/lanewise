@@ -368,5 +368,4 @@ them: the author does.
   `tsrs-lint`.
 - Yarn installs a version of a package only a day after it's published.
   `.yarnrc.yml` exempts `hypotes` and `@snovader/*`, the owner's own packages,
-  with `npmPreapprovedPackages`. benk is installed from its repository at a
-  commit, which `approvedGitRepositories` allows.
+  with `npmPreapprovedPackages`. benk is one of them, `@snovader/benk`.

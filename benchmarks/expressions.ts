@@ -2,7 +2,7 @@
 // Float64Arrays, at lengths from 16 elements to 8 MiB per array.
 //
 // Run: yarn bench, with benk's options after it, such as --sample-ms 5.
-import { bench } from 'benk';
+import { bench } from '@snovader/benk';
 import { Lanewise } from 'lanewise';
 import { EXPRESSION_GROUPS } from './expression-groups.ts';
 import { freeSets, inputSets } from './inputs.ts';

@@ -7,7 +7,7 @@
 // groups, the inputs and their calls are this checkout's files too, which V8
 // compiles apart from the other checkout's, so that the builds share no call
 // site's feedback. The arrays live as long as the process.
-import { inTurn, type Group } from 'benk';
+import { inTurn, type Group } from '@snovader/benk';
 import { Lanewise, type SimdArray } from 'lanewise';
 import { EXPRESSION_GROUPS } from './expression-groups.ts';
 import {

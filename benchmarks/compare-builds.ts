@@ -12,7 +12,7 @@
 // --head benchmarks/build-groups.ts --processes 4, with benk's other options
 // after them, such as --rounds or --filter.
 import { argv } from 'node:process';
-import { compareBuilds, type Group } from 'benk';
+import { compareBuilds, type Group } from '@snovader/benk';
 
 /**
  * 40 warm-up rounds of 5 ms, where benk's defaults are 10 of 1 ms. Base and

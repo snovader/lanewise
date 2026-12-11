@@ -53,11 +53,11 @@
     "typecheck": "tsrs -p . --fast"
   },
   "devDependencies": {
+    "@snovader/benk": "^0.1.0",
     "@snovader/node-hooks": "^0.3.0",
     "@snovader/oxc-config": "^0.5.0",
     "@snovader/tsconfig": "^0.1.0",
     "@types/node": "^26.6.11",
-    "benk": "github:snovader/benk#commit=44e3c51013b80e3bf149efcc7e5b600288e30448",
     "fast-check": "^4.11.0",
     "hypotes": "^0.3.1",
     "oxfmt": "^0.81.0",

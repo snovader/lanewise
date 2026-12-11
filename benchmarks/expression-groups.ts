@@ -1,6 +1,6 @@
 // The groups that time an expression against its JS loop at one length: the
 // loop, the compiled expression, and the kernels that compute the same.
-import { compiledCopy, inTurn, type Group, type Variant } from 'benk';
+import { compiledCopy, inTurn, type Group, type Variant } from '@snovader/benk';
 import type { Lanewise, SimdArray } from 'lanewise';
 import { checkSame, operandsCall, pairCall, type InputSets } from './inputs.ts';
 

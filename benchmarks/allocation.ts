@@ -6,7 +6,7 @@
 // Run: yarn bench:allocation, with benk's options after it, such as
 // --filter '1 KiB' or --rounds 11 for a quicker run.
 import { readFile } from 'node:fs/promises';
-import { bench, compiledCopy, type Group } from 'benk';
+import { bench, compiledCopy, type Group } from '@snovader/benk';
 import { Lanewise, type SimdArray } from 'lanewise';
 
 const KiB = 1024;

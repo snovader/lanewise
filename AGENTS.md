@@ -136,6 +136,17 @@ them: the author does.
   dlmalloc, as std links it for wasm32, with a system layer that grows memory by
   the policy of `memory.rs`: the layer is where memory grows, and it can't be
   tested natively, while the policy is.
+- The release profile's panics are `immediate-abort`: a panic traps without a
+  message, which nothing in JS could read, and the module has no formatting
+  code. The std that the toolchain ships formats a panic's message whatever the
+  profile says, so `scripts/build-wasm.ts` builds std too, with
+  `-Z build-std=std,panic_abort`, from the toolchain's `rust-src`. A release
+  build of the wasm crate without that flag fails, since the shipped `core` has
+  another panic strategy. The profile strips the module's custom sections too,
+  among them the functions' names. `results/module-size.txt` has the module's
+  size before and after, 142,282 and 129,162 bytes, and what its code is for.
+  `Program::run_with` is larger on the built std, and no faster or slower, by
+  `results/immediate-abort-calls.txt`.
 - V8 compiles a WebAssembly function lazily, and whole, on its first call, so
   what's inlined into an export is compiled on its first call even if the call
   doesn't run it. `Program::run_with` is `#[inline(never)]`, one function per

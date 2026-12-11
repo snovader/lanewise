@@ -14,7 +14,7 @@ run_with, i32, narrow          12,417   12,619       12,202
 dist/lanewise.wasm            142,282  129,162      126,233
 gzip -9                        30,338   25,843       25,398
 
-The first runs, which compile a copy of run_with, took 4 to 5% longer at 645b815 than at b2a1702 by their medians, and with this change take as long as at b2a1702 or up to 3% less. The kernels' first call is the control. Steady calls weren't timed: the second runs here are one call each.
+The first runs, which compile a copy of run_with, took 4 to 5% longer at 645b815 than at b2a1702 by their medians, and with this change take as long as at b2a1702 or up to 3% less. The kernels' first call is the control. The second runs here are one call each: results/unchecked-registers-calls.txt times the steady calls.
 
 rustc 1.102.0-nightly (d25cb0721 2026-12-06), nightly-2026-12-07. The load average was 4.2 before the run and 4.0 after it.
 

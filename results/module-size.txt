@@ -1,0 +1,20 @@
+The size of target/wasm32-unknown-unknown/release/lanewise.wasm, which yarn build:wasm copies to dist/, in three builds of crates/wasm at b2a1702: with the release profile as it was, panic = "abort" on the std that the toolchain ships; with strip = true added; and with panic = "immediate-abort" too, on a std built by -Z build-std=std,panic_abort, as scripts/build-wasm.ts builds it now. The sections and the functions' bodies were counted by a script that isn't in this repository, and the functions were named by the first build's name section.
+
+strip = true removes the custom sections: the functions' names, 6,659 bytes, and the producers and target features. Immediate-abort panics remove core::fmt, the panic handler and its payloads, and the panics' messages and source paths, among them the path of the build machine's cargo registry: 39 functions of 83, and 1,289 bytes of data. The six copies of Program::run_with are each 201 to 348 bytes larger in that build, 1,643 bytes together. results/immediate-abort-calls.txt times that build's calls against the first's.
+
+rustc 1.102.0-nightly (d25cb0721 2026-12-06), nightly-2026-12-07, on darwin arm64. gzip is gzip -9.
+
+                                       bytes    gzip  functions    code   data
+panic = "abort"                      142,282  30,338         83  132,990  1,799
++ strip = true                       135,372  28,474         83  132,990  1,799
++ panic = "immediate-abort"          129,162  25,843         44  128,143    510
+
+The code of the first build, by what it's for:
+
+Program::run_with, six copies         68,455
+the kernels' exports                  45,531
+the other exports and the VM's rest    3,223
+dlmalloc, __rust_realloc and dealloc   9,259
+core::fmt                              3,839
+panic handling                         1,878
+RawVec's growth                          672

@@ -266,6 +266,9 @@ impl Program {
         // about 3 ns a call, as much as a kernel's loop on a short array.
         let mut regs = Registers::new();
         let first_fill = block.min(len);
+        // SAFETY: the scratch buffer holds acc_len elements and then a block
+        // per constant and temporary. new() checked that the arguments,
+        // constants and temporaries are MAX_REGS registers at most.
         unsafe {
             fill::<T, V>(base, T::ZERO, acc_len);
             for (k, &value) in self.consts.iter().enumerate() {
@@ -285,8 +288,9 @@ impl Program {
         while start < len {
             let n = block.min(len - start);
             for (i, &arg) in args.iter().enumerate() {
-                // SAFETY: start < len, within each caller array.
-                regs.set(i, unsafe { arg.add(start) });
+                // SAFETY: start < len, within each caller array, and run()
+                // checked that there are n_args of them, below MAX_REGS.
+                unsafe { regs.set(i, arg.add(start)) };
             }
             for insn in &self.insns {
                 // SAFETY: new() validated every register and accumulator
@@ -523,8 +527,16 @@ impl<T> Registers<T> {
         Registers([MaybeUninit::uninit(); MAX_REGS])
     }
 
-    fn set(&mut self, index: usize, block: *mut T) {
-        self.0[index].write(block);
+    /// Sets register `index`, without a bounds check: one in the loop over a
+    /// program's constants made the compiler emit that loop's fill twice, by
+    /// `results/unchecked-registers.txt`.
+    ///
+    /// # Safety
+    /// `index` must be below `MAX_REGS`.
+    #[inline(always)]
+    unsafe fn set(&mut self, index: usize, block: *mut T) {
+        // SAFETY: guaranteed by the caller.
+        unsafe { self.0.get_unchecked_mut(index) }.write(block);
     }
 
     /// The block of register `index`.

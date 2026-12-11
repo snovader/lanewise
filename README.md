@@ -182,6 +182,7 @@ yarn bench:allocation # benk: first allocations, on fresh instances, against Flo
 yarn bench:overhead # benk: loading, arrays, compiling, and calls on short arrays
 yarn bench:width   # benk: wide against narrow vectors
 yarn bench:cold-start # first calls, each in fresh processes; --runs, --checkout
+yarn bench:builds  # benk: two checkouts' steady calls in one process; --base, --head
 ```
 
 oxlint and oxfmt use the shared configurations of `@snovader/oxc-config`, and

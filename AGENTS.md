@@ -136,6 +136,23 @@ them: the author does.
   dlmalloc, as std links it for wasm32, with a system layer that grows memory by
   the policy of `memory.rs`: the layer is where memory grows, and it can't be
   tested natively, while the policy is.
+- The release profile's panics are `immediate-abort`: a panic traps without a
+  message, which nothing in JS could read, and the module has no formatting
+  code. The std that the toolchain ships formats a panic's message whatever the
+  profile says, so `scripts/build-wasm.ts` builds std too, with
+  `-Z build-std=std,panic_abort`, from the toolchain's `rust-src`. A release
+  build of the wasm crate without that flag fails, since the shipped `core` has
+  another panic strategy. The profile strips the module's custom sections too,
+  among them the functions' names. `results/module-size.txt` has the module's
+  size before and after, 142,282 and 129,162 bytes, and what its code is for.
+  `Program::run_with` was larger on the built std, and no faster or slower in
+  steady calls, by `results/immediate-abort-calls.txt`: with a trap in place of
+  a panic's call, the compiler emitted the fill of the constants' blocks twice,
+  around the bounds check of `Registers::set`. Without the check each copy is
+  smaller than it was before, the module is 126,233 bytes, and a first run takes
+  as long as before, by `results/unchecked-registers.txt`. Of the steady calls,
+  six compiled programs on 1 and 16 elements take 0.90× to 0.97× the time of
+  before, and the rest the same, by `results/unchecked-registers-calls.txt`.
 - V8 compiles a WebAssembly function lazily, and whole, on its first call, so
   what's inlined into an export is compiled on its first call even if the call
   doesn't run it. `Program::run_with` is `#[inline(never)]`, one function per
@@ -144,9 +161,15 @@ them: the author does.
   still but steady calls slower, by the figures in pull request 6's description,
   whose runs aren't in `results/`. Check a change of what's inlined on both
   counts, each with both builds. `yarn bench:cold-start` takes each build's
-  checkout with `--checkout`. For the steady calls, benk's `compareBuilds()`
-  times both builds in one process, as `results/vm-split-calls.txt` describes:
-  this repository has no script for it yet.
+  checkout with `--checkout`. For the steady calls, `yarn bench:builds` times
+  both builds in one process with benk's `compareBuilds()`. It takes each
+  checkout's `benchmarks/build-groups.ts` with `--base` and `--head`, which
+  makes the groups from that checkout's library, with its own copies of the
+  groups and the inputs, so that the builds share no call site's feedback. Its
+  JS loops are the controls. Base and its A/A copy run one function, which V8
+  optimizes sooner than head's, so the script warms up for 40 rounds of 5 ms:
+  with benk's 10, two JS loops took 3.3× and 4.1× as long in head, whichever
+  build was head, by `results/unchecked-registers-calls.txt`.
 - Linear memory grows by half its size, up to 64 MiB, and by less when the
   memory can't take that, down to the request. In V8 a grow sets the access of
   every page from the memory's start, and on macOS that costs more with each
@@ -338,6 +361,8 @@ them: the author does.
   with benk's options after them, such as `--sample-ms 5` or `--filter`.
   `yarn bench:cold-start` isn't on benk, whose warm rounds can't time a first
   call: it runs fresh processes, and takes only `--runs` and `--checkout`.
+  `yarn bench:builds` takes two checkouts' `benchmarks/build-groups.ts` with
+  `--base` and `--head`, and benk's options.
 - `yarn typecheck` checks the types with `tsrs --fast`, a Rust port of
   TypeScript 7 in beta, and oxlint runs its type-aware rules through tsrs's
   `tsrs-lint`.

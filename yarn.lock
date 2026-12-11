@@ -550,6 +550,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@snovader/benk@npm:^0.1.0":
+  version: 0.1.0
+  resolution: "@snovader/benk@npm:0.1.0"
+  bin:
+    benk-d8: ./dist/benk-d8.js
+  checksum: 10c0/929dba9288d962f38dd0e3c132d86e614bcdb85bba4f7f6b3f301c5bf86286bd9bb4bb8758401ba74daf3143edacf29a04991b3ab432ad7a4eb8ce00b5dbb82b
+  languageName: node
+  linkType: hard
+
 "@snovader/node-hooks@npm:^0.3.0":
   version: 0.3.0
   resolution: "@snovader/node-hooks@npm:0.3.0"
@@ -867,15 +876,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"benk@github:snovader/benk#commit=44e3c51013b80e3bf149efcc7e5b600288e30448":
-  version: 0.0.0
-  resolution: "benk@https://github.com/snovader/benk.git#commit=44e3c51013b80e3bf149efcc7e5b600288e30448"
-  bin:
-    benk-d8: ./dist/benk-d8.js
-  checksum: 10c0/2b5dc27e6842d03aeaaa66280b9b5226f4d5d42eb541385c4ab9edac06e07fbac729d7e4101f40d96de4baaf2b26a015a0fbac2c8311227b5867a044cc9be97c
-  languageName: node
-  linkType: hard
-
 "chai@npm:^6.3.0":
   version: 6.3.0
   resolution: "chai@npm:6.3.0"
@@ -932,11 +932,11 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "lanewise@workspace:."
   dependencies:
+    "@snovader/benk": "npm:^0.1.0"
     "@snovader/node-hooks": "npm:^0.3.0"
     "@snovader/oxc-config": "npm:^0.5.0"
     "@snovader/tsconfig": "npm:^0.1.0"
     "@types/node": "npm:^26.6.11"
-    benk: "github:snovader/benk#commit=44e3c51013b80e3bf149efcc7e5b600288e30448"
     fast-check: "npm:^4.11.0"
     hypotes: "npm:^0.3.1"
     oxfmt: "npm:^0.81.0"

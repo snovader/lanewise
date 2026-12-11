@@ -8,7 +8,7 @@
 // constant to compile the call for.
 //
 // Run: yarn bench:width, with benk's options after it.
-import { bench, inTurn, type Group } from 'benk';
+import { bench, inTurn, type Group } from '@snovader/benk';
 import { Lanewise, type SimdArray } from 'lanewise';
 import { inputSets, operandsCall, type Operands } from './inputs.ts';
 

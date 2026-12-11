@@ -145,8 +145,12 @@ them: the author does.
   another panic strategy. The profile strips the module's custom sections too,
   among them the functions' names. `results/module-size.txt` has the module's
   size before and after, 142,282 and 129,162 bytes, and what its code is for.
-  `Program::run_with` is larger on the built std, and no faster or slower, by
-  `results/immediate-abort-calls.txt`.
+  `Program::run_with` was larger on the built std, and no faster or slower in
+  steady calls, by `results/immediate-abort-calls.txt`: with a trap in place of
+  a panic's call, the compiler emitted the fill of the constants' blocks twice,
+  around the bounds check of `Registers::set`. Without the check each copy is
+  smaller than it was before, the module is 126,233 bytes, and a first run takes
+  as long as before, by `results/unchecked-registers.txt`.
 - V8 compiles a WebAssembly function lazily, and whole, on its first call, so
   what's inlined into an export is compiled on its first call even if the call
   doesn't run it. `Program::run_with` is `#[inline(never)]`, one function per

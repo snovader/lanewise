@@ -1,0 +1,41 @@
+Registers::set of crates/core/src/vm.rs without its bounds check, on 645b815, which builds the module with immediate-abort panics: the bytes of the six copies of Program::run_with, the module's size, and yarn bench:cold-start --runs 40 with a checkout of each build. [1] is b2a1702, with panic = "abort" on the std that the toolchain ships, [2] is 645b815, and [3] this change on it. The three run the same source/, and differ in the module.
+
+At 645b815 each copy of Program::run_with was 201 to 348 bytes larger than at b2a1702, though its panics were smaller. The loop over a program's constants fills each constant's block and sets its register, and the bounds check of that write left the loop by a call of panic_bounds_check. With a panic that's a bare trap, the compiler split the loop: the constants whose registers are in range without a check, and then a second copy of the inlined fill for the first one out of range, before the trap. That's from the WebAssembly text of both builds, read for the narrow f64 copy, whose loops and instruction counts the other five match. Program::new rejects a program of more than MAX_REGS registers, so that copy never ran. Without the check, each copy is 201 to 215 bytes smaller than at b2a1702.
+
+The functions' bodies were counted by a script that isn't in this repository, in builds with strip = false, which have their names.
+
+                              b2a1702  645b815  this change
+run_with, f64, wide            11,456   11,804       11,245
+run_with, f64, narrow           9,346    9,547        9,131
+run_with, f32, wide            11,568   11,913       11,353
+run_with, f32, narrow           9,451    9,652        9,236
+run_with, i32, wide            14,217   14,563       14,002
+run_with, i32, narrow          12,417   12,619       12,202
+dist/lanewise.wasm            142,282  129,162      126,233
+gzip -9                        30,338   25,843       25,398
+
+The first runs, which compile a copy of run_with, took 4 to 5% longer at 645b815 than at b2a1702 by their medians, and with this change take as long as at b2a1702 or up to 3% less. The kernels' first call is the control. Steady calls weren't timed: the second runs here are one call each.
+
+rustc 1.102.0-nightly (d25cb0721 2026-12-06), nightly-2026-12-07. The load average was 4.2 before the run and 4.0 after it.
+
+Node 26.13.1, V8 14.6.202.34-node.40, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register.
+40 fresh processes per checkout, in turn: the fastest, median and slowest, in µs.
+[1] a checkout of b2a1702
+[2] a checkout of 645b815
+[3] .
+
+                                [1] fastest  median  slowest  [2] fastest  median  slowest  [3] fastest  median  slowest
+import                                  3160    3581    4188          3166    3627    4115          3046    3564    4244
+Lanewise.load()                          112     129     161           109     126     180           112     125     154
+4 f64 arrays of 16                       340     372     446           337     373     454           333     356     416
+first compile(): f64 a * b + c           731     787     964           721     773     911           726     768     915
+first run                                313     337     431           323     350     433           303     327     407
+second run                              8.83    9.48    28.5          9.08    9.48    21.7          8.71    9.35    22.4
+first run of an f32 program              228     239     302           242     252     323           227     237     328
+second run of the f32 program           7.38    8.04    19.8          7.25    7.67    31.4          7.25    7.69    24.0
+first run of an i32 program              297     314     371           307     330     398           293     314     361
+second run of the i32 program           6.92    7.71    13.0          6.92    7.56    20.0          6.79    7.48    14.1
+first run on 8192 f64, narrow            220     231     301           228     240     281           213     223     267
+second run on them                      15.0    15.9    32.5          15.3    16.0    34.7          15.3    16.0    29.7
+first kernel call: f64 add               132     138     195           131     141     214           132     138     189
+second kernel call                      4.79    5.04    22.5          4.79    5.06    12.4          4.79    5.06    6.92

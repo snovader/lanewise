@@ -31,7 +31,7 @@
     "dist"
   ],
   "engines": {
-    "node": ">=24"
+    "node": ">=24.12"
   },
   "scripts": {
     "bench": "node --no-strip-types --import @snovader/node-hooks/register benchmarks/expressions.ts",
@@ -39,7 +39,7 @@
     "bench:cold-start": "node --no-strip-types --import @snovader/node-hooks/register benchmarks/cold-start.ts",
     "bench:overhead": "node --no-strip-types --import @snovader/node-hooks/register benchmarks/overhead.ts",
     "bench:width": "node --no-strip-types --import @snovader/node-hooks/register benchmarks/vector-width.ts",
-    "build": "rolldown -c && yarn build:wasm && tsc -p tsconfig.dist.json",
+    "build": "rolldown -c && yarn build:wasm && tsrs -p tsconfig.dist.json",
     "build:wasm": "node scripts/build-wasm.ts",
     "format:check": "oxfmt --check",
     "format:write": "oxfmt",
@@ -61,7 +61,7 @@
     "hypotes": "^0.3.1",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.97.0",
-    "rolldown": "^1.3.4",
+    "rolldown": "^1.5.0",
     "tsrs": "^7.1.0-rc.1",
     "typescript": "^7.0.2"
   },

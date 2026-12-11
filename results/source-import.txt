@@ -1,0 +1,18 @@
+The first steps of benchmarks/cold-start.ts's child, in fresh processes, where "before" is e4e7e1d, which reads dist/lanewise.wasm with readFile in Lanewise.load() and compiles it there, and "after" this change, which imports it in its source phase, with import source, so that Node loads and compiles it with the library. Both run the same dist/lanewise.wasm, and bundles of rolldown 1.5.0. "source" is source/index.ts, and "bundle" dist/index.js, with --conditions=lanewise-dist. The rows from the arrays on are the control. yarn bench:cold-start takes only modules in turn, not checkouts: a script that isn't in this repository ran each checkout's child, `node … benchmarks/cold-start.ts --child`, in turn, and added the last row, each process's import and load together.
+
+The compilation moves from Lanewise.load() to the import, and the two together take as long as before: the medians differ by 1% and 2%, within the spread of the runs.
+
+Node 26.13.1, V8 14.6.202.34-node.40, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register.
+30 fresh processes per variant, in turn: the fastest, median and slowest, in µs.
+[1] source, before
+[2] source, after
+[3] bundle, before
+[4] bundle, after
+
+                                [1] fastest  median  slowest  [2] fastest  median  slowest  [3] fastest  median  slowest  [4] fastest  median  slowest
+import                                  2455    2672    3783          3039    3417    3953           728     798    1044          1292    1485    2218
+Lanewise.load()                          759     840    1408           119     130     163           716     775    1138           116     126     153
+4 f64 arrays of 16                       332     359     427           327     351     379           327     347     959           326     343     462
+first compile(): f64 a * b + c           712     751     986           703     752     941           691     735     924           698     728     910
+first run                                306     320     352           309     326     861           294     306     436           298     309     357
+import + Lanewise.load()                3231    3502    4657          3159    3549    4100          1456    1593    2011          1414    1622    2356

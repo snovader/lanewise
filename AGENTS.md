@@ -144,9 +144,9 @@ them: the author does.
   still but steady calls slower, by the figures in pull request 6's description,
   whose runs aren't in `results/`. Check a change of what's inlined on both
   counts, each with both builds. `yarn bench:cold-start` takes each build's
-  module with `--wasm`. For the steady calls, benk's `compareBuilds()` times
-  both builds in one process, as `results/vm-split-calls.txt` describes: this
-  repository has no script for it yet.
+  checkout with `--checkout`. For the steady calls, benk's `compareBuilds()`
+  times both builds in one process, as `results/vm-split-calls.txt` describes:
+  this repository has no script for it yet.
 - Linear memory grows by half its size, up to 64 MiB, and by less when the
   memory can't take that, down to the request. In V8 a grow sets the access of
   every page from the memory's start, and on macOS that costs more with each
@@ -253,9 +253,22 @@ them: the author does.
   files' names.
 - `yarn build` bundles `source/index.ts` into `dist/index.js` with rolldown,
   writes `dist/lanewise.wasm` with `scripts/build-wasm.ts`, and the declarations
-  with `tsc -p tsconfig.dist.json`. `yarn build:wasm` rebuilds only the WASM
-  module. `Lanewise.load()` reads the module beside the bundle by default, and
-  the tests and benchmarks need it.
+  with `tsrs -p tsconfig.dist.json`: TypeScript 7.0's `tsc` doesn't parse
+  `import source`. `yarn build:wasm` rebuilds only the WASM module.
+- `source/heap.ts` imports the module beside the bundle in its source phase,
+  with `import source`, so importing the library needs `dist/lanewise.wasm`, as
+  the tests and benchmarks do. The import is static, for an application's
+  bundler to find, and external in rolldown's bundle, which keeps its specifier
+  as written: `../dist/lanewise.wasm` is the same file from `dist/index.js` as
+  from `source/heap.ts`. Bundled, rolldown would compile a hashed copy of it
+  synchronously. Node parses the syntax and loads `.wasm` without a flag in
+  24.12, the oldest that was tried, and not in 22. The module is compiled during
+  the import rather than in `Lanewise.load()`, and the two together take as long
+  as before, by `results/source-import.txt`.
+- `Lanewise.load()` takes no module of a caller's. Nothing needed one but the
+  benchmarks that compared builds, which compare checkouts now. Add an option
+  when someone asks for it. So the bundle imports nothing of Node's, and
+  rolldown's platform is `neutral`.
 - The package's `exports` name the TypeScript source, which Node doesn't strip
   in `node_modules`, so the published package's `publishConfig` names the bundle
   and its declarations. The `lanewise-dist` condition resolves the package to
@@ -324,7 +337,7 @@ them: the author does.
 - `yarn bench`, `yarn bench:overhead` and `yarn bench:width` run the benchmarks,
   with benk's options after them, such as `--sample-ms 5` or `--filter`.
   `yarn bench:cold-start` isn't on benk, whose warm rounds can't time a first
-  call: it runs fresh processes, and takes only `--runs` and `--wasm`.
+  call: it runs fresh processes, and takes only `--runs` and `--checkout`.
 - `yarn typecheck` checks the types with `tsrs --fast`, a Rust port of
   TypeScript 7 in beta, and oxlint runs its type-aware rules through tsrs's
   `tsrs-lint`.

@@ -36,9 +36,9 @@ const FILLS: Fill[] = TOTAL_BYTES.flatMap(total =>
     }))
 );
 
-/** A fresh instance, from the module that's compiled once */
+/** A fresh instance, of the module that the library's import compiled */
 function freshInstance(): Promise<Lanewise> {
-    return Lanewise.load({ wasm: module });
+    return Lanewise.load();
 }
 
 function fillGroup(fill: Fill): Group {

@@ -62,12 +62,12 @@ alpha.run(simd.i32(2), pixels); // wraps like (Math.imul(p >>> 24, 3) + 1) | 0
 
 ## API
 
-`Lanewise.load({ wasm? })` instantiates the module. `wasm` is the module's
-bytes, a `WebAssembly.Module`, a `URL`, or a string. A string is an absolute
-URL, such as `file:///…` or `https://…`, or else a file path, which resolves
-against the working directory. Each instance has its own linear memory, and
-arrays and programs belong to the instance that created them. Passing an array
-to another instance, or to its programs, throws a `TypeError`.
+`Lanewise.load()` instantiates the package's module. The library imports it in
+its source phase, with `import source`: the runtime loads it with the library,
+or an application's bundler does, and every instance shares the compiled module.
+The library uses no API of Node's own. Each instance has its own linear memory,
+and arrays and programs belong to the instance that created them. Passing an
+array to another instance, or to its programs, throws a `TypeError`.
 
 Arrays (`SimdArray<'f64' | 'f32' | 'i32'>`):
 
@@ -165,8 +165,8 @@ wide. A negative number or NaN throws a `RangeError`.
 ## Commands
 
 The build needs the nightly toolchain in `rust-toolchain.toml` (rustup installs
-it). The library runs on Node 24 or newer, and the development tools need
-Node 26.
+it). The library runs on Node 24.12 or newer, which loads WebAssembly by a
+source phase import, and the development tools need Node 26.
 
 ```sh
 yarn install
@@ -181,7 +181,7 @@ yarn bench         # benk: expressions against JS loops; benk's options follow
 yarn bench:allocation # benk: first allocations, on fresh instances, against Float64Arrays
 yarn bench:overhead # benk: loading, arrays, compiling, and calls on short arrays
 yarn bench:width   # benk: wide against narrow vectors
-yarn bench:cold-start # first calls, each in fresh processes; --runs, --wasm
+yarn bench:cold-start # first calls, each in fresh processes; --runs, --checkout
 ```
 
 oxlint and oxfmt use the shared configurations of `@snovader/oxc-config`, and

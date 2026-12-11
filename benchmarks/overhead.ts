@@ -5,7 +5,6 @@
 //
 // Run: yarn bench:overhead, with benk's options after it, such as
 // --filter 'elements$' for the calls alone.
-import { readFile } from 'node:fs/promises';
 import { bench, compiledCopy, inTurn, type Group } from 'benk';
 import { Lanewise, type Expr, type SimdArray } from 'lanewise';
 import { mulAddLoop, EXPRESSION_GROUPS } from './expression-groups.ts';
@@ -22,8 +21,6 @@ const ARRAY_LENGTHS = [16, 1024, 65_536];
 const ONE_SHOT_LENGTHS = [16, 64, 256, 1024, 1536, 2048, 3072, 4096, 65_536];
 /** The multiplications and additions of the long expression that's compiled */
 const POLYNOMIAL_DEGREE = 32;
-
-const WASM = new URL('../dist/lanewise.wasm', import.meta.url);
 
 type F64 = SimdArray<'f64'>;
 type Run = (out: F64, a: F64, b: F64, c: F64) => void;
@@ -47,28 +44,15 @@ function polynomial(x: Expr): Expr {
     return result;
 }
 
-/** Loading an instance: from the file, from its bytes, and from a module */
-async function loadGroup(): Promise<Group> {
-    const bytes = new Uint8Array(await readFile(WASM));
-    const module = await WebAssembly.compile(bytes);
-
+/** Loading an instance, of the module that the import compiled */
+function loadGroup(): Group {
     return {
         name: 'load an instance',
         variants: [
             {
-                name: 'from the file',
+                name: 'Lanewise.load()',
                 async: true,
                 run: () => Lanewise.load()
-            },
-            {
-                name: 'from bytes',
-                async: true,
-                run: () => Lanewise.load({ wasm: bytes })
-            },
-            {
-                name: 'from a module',
-                async: true,
-                run: () => Lanewise.load({ wasm: module })
             }
         ]
     };
@@ -287,7 +271,7 @@ const callGroups = EXPRESSION_GROUPS.flatMap(group =>
 );
 
 await bench([
-    await loadGroup(),
+    loadGroup(),
     compileGroup(),
     ...ARRAY_LENGTHS.map(arrayGroup),
     ...ONE_SHOT_LENGTHS.map(oneShotGroup),

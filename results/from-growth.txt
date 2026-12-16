@@ -1,0 +1,320 @@
+benk's compareBuilds() on from() and free(), --sample-ms 5 --processes 3, with compare-builds.ts's 40 warm-up rounds: base is main's bundle at 4611500, and head this change's, whose from() reads the current buffer and a typed array's byteOffset, from its internal slot by %TypedArray%.prototype's own accessor, after a check of its kind by the Symbol.toStringTag accessor, before it allocates, and copies a view of its own memory again, over the grown memory, if the allocation grew it. Both use the same dist/lanewise.wasm. Each build's groups are a scratch module of their own that imports that build's dist/index.js, so that the builds share no call site's feedback; the script isn't in this repository, as results/from-uninit.txt's wasn't. Each checks that from() copies every element before anything is timed. The reused block and fresh pages are results/from-uninit.txt's workloads; the JS Array and a view of the instance's own memory, which no copy grows, are new.
+
+A build run as head in compareBuilds() measured slower than as base: an identical copy of base, built separately, measured 1.06× to 1.09× at 16 elements as head in an earlier session, which base's A/A copy, sharing base's function, doesn't show. So each comparison ran in both orders, and a copy of base ran as head as a control.
+
+Head at 16 elements of an external Float64Array: 1.22× as base, and base 0.83× as head, about 17 ns a call in this harness, where the control was 1.00×. The same change took about 3 ns in yarn bench:overhead, below. At 1,024 elements, head took 1.04× and base 0.96× as head; at 65,536 and 1,048,576 elements and on fresh pages, the ratios were within 0.01 of 1.00. From a JS Array of 16, head took 1.02× and base 0.90× as head, where the control was 0.94×; from a view of its own memory of 16, 1.06× and 0.85×, where the control was 0.95×.
+
+The alternative read the offset as a property, behind ArrayBuffer.isView(), which V8 inlines, but which runs a subclass's own byteOffset getter and copies from wherever it says. Against head at 16 elements, it took 0.97× as head, and head 1.06× as head against it: about 1 ns, within the harness's bias by order. Against base, it took 1.15× as head, and base 0.87× as head, where that session's control was 1.03×; in bench:overhead, about 2 ns more than base. Head keeps the accessor, so that no caller's code decides where a copy reads. In an earlier session, a build without any read of the offset took 1.00× to 1.17× at 16 elements: the read accounts for most of what's left.
+
+1-minute load average 2.8 to 3.4, after a load of about 6. Node v26.15.0, V8 14.6.202.34-node.58, darwin arm64, Apple M2 Pro.
+
+== base, then head as head ==
+Node v26.15.0, V8 14.6.202.34-node.58, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register. Process state: entry script from TypeScript source.
+Per call, of at least 31 interleaved rounds of 5 ms per variant after 40 warm-up rounds, in an order that rotates each variant through each position:
+the fastest and median round, the interquartile range as a share of the median, the ratio to the group's first variant by the statistic that the group leads with, a 95% interval of the median of the per-round ratios, and the bytes allocated on the heap and in array buffers outside it.
+Comparing head, /private/tmp/claude-501/s/014482130722/scratchpad/from-groups-head.ts, with base, /private/tmp/claude-501/s/014482130722/scratchpad/from-groups-base.ts: each group is a variant of the two, as group / variant, of base, head, and base's A/A copy. This process loaded base first.
+(node:83054) ExperimentalWarning: vm.measureMemory is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+from() of 16 elements, free() / reused block: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                80.9 ns    82.1 ns     0.8%    1.00×                      192 B         0 B
+  head                97.5 ns    98.8 ns     0.9%    1.21×      1.20–1.21       192 B         0 B
+  base A/A            80.4 ns    81.2 ns     1.0%    0.99×      0.98–0.99       192 B         0 B
+
+from() of 1024 elements, free() / reused block: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                 175 ns     189 ns     5.6%    1.00×                      192 B         0 B
+  head                 184 ns     195 ns     5.0%    1.05×      1.01–1.07       192 B         0 B
+  base A/A             178 ns     187 ns     3.7%    1.02×      0.98–1.02       192 B         0 B
+
+from() of 65536 elements, free() / reused block: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                8.30 µs    8.34 µs     0.6%    1.00×                      364 B         0 B
+  head                8.35 µs    8.42 µs     0.7%    1.01×      1.01–1.01       364 B         0 B
+  base A/A            8.32 µs    8.36 µs     0.5%    1.00×      1.00–1.00       364 B         0 B
+
+from() of 1048576 elements, free() / reused block: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                 137 µs     138 µs     0.8%    1.00×                      365 B         0 B
+  head                 138 µs     139 µs     0.8%    1.01×      1.01–1.01       364 B         0 B
+  base A/A             137 µs     138 µs     0.7%    1.00×      1.00–1.00       365 B         0 B
+
+from() of 8,192 elements, 256 kept, on a fresh instance / fresh pages: 36 rounds, by the median round (a call of 1 µs or more)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                1.20 ms    1.24 ms     2.4%    1.00×                  101,794 B         0 B
+  head                1.21 ms    1.25 ms     2.2%    1.01×      1.00–1.02   101,028 B         0 B
+  base A/A            1.21 ms    1.24 ms     2.9%    1.00×      0.99–1.01   101,032 B         0 B
+
+from() of a JS Array of 16 elements, free() / JS Array: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                99.8 ns     101 ns     1.1%    1.00×                      192 B         0 B
+  head                99.4 ns     101 ns     1.1%    1.00×      0.99–1.00       192 B         0 B
+  base A/A            99.3 ns     101 ns     0.9%    1.00×      0.99–1.00       192 B         0 B
+
+from() of a view of its own memory, 16 elements, free() / own view: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                94.1 ns    97.5 ns     2.4%    1.00×                      192 B         0 B
+  head                99.6 ns     104 ns     4.9%    1.06×      1.05–1.08       192 B         0 B
+  base A/A            93.7 ns    96.6 ns     2.4%    1.00×      0.99–1.01       192 B         0 B
+
+from() of a view of its own memory, 1024 elements, free() / own view: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                 197 ns     220 ns     8.2%    1.00×                      192 B         0 B
+  head                 199 ns     222 ns    10.9%    1.01×      0.98–1.06       192 B         0 B
+  base A/A             192 ns     215 ns     9.7%    0.98×      0.95–1.00       192 B         0 B
+(node:83058) ExperimentalWarning: vm.measureMemory is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:83059) ExperimentalWarning: vm.measureMemory is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+Head against base in 3 processes: each variant's ratio of head's time to base's in each, by the statistic that its pair leads with in the first, the median of the 3 ratios, and their range. Processes 1 and 3 loaded base first, and 2 head first.
+
+from() of 16 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  reused block       1.21×   1.22×   1.24×    1.22×      1.21–1.24
+  reused block: round by round, head slower, beyond the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 3, and its interval showed a difference in 3
+
+from() of 1024 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  reused block       1.05×   1.04×   1.02×    1.04×      1.02–1.05
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 3, and its interval showed a difference in none
+
+from() of 65536 elements, free(): 3 processes, by the median round
+                         1       2       3   median          range
+  reused block       1.01×   1.01×   1.00×    1.01×      1.00–1.01
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 3, and its interval showed a difference in 2
+
+from() of 1048576 elements, free(): 3 processes, by the median round
+                         1       2       3   median          range
+  reused block       1.01×   1.00×   1.01×    1.01×      1.00–1.01
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 3, and its interval showed a difference in 2
+
+from() of 8,192 elements, 256 kept, on a fresh instance: 3 processes, by the median round
+                         1       2       3   median          range
+  fresh pages        1.01×   1.00×   1.01×    1.01×      1.00–1.01
+  fresh pages: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 3, and its interval showed a difference in none
+
+from() of a JS Array of 16 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  JS Array           1.00×   1.02×   1.13×    1.02×      1.00–1.13
+  JS Array: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 3, and its interval showed a difference in 2
+
+from() of a view of its own memory, 16 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  own view           1.06×   1.04×   1.15×    1.06×      1.04–1.15
+  own view: round by round, head slower, beyond the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 3, and its interval showed a difference in 3
+
+from() of a view of its own memory, 1024 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  own view           1.01×   1.01×   1.09×    1.01×      1.01–1.09
+  own view: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 2 and below in 1, and its interval showed a difference in 1
+
+== head as base, then base as head: the cross-process summary ==
+Head against base in 3 processes: each variant's ratio of head's time to base's in each, by the statistic that its pair leads with in the first, the median of the 3 ratios, and their range. Processes 1 and 3 loaded base first, and 2 head first.
+
+from() of 16 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  reused block       0.82×   0.83×   0.84×    0.83×      0.82–0.84
+  reused block: round by round, head faster, beyond the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 3
+
+from() of 1024 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  reused block       0.96×   0.93×   0.97×    0.96×      0.93–0.97
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 1
+
+from() of 65536 elements, free(): 3 processes, by the median round
+                         1       2       3   median          range
+  reused block       0.99×   1.00×   1.00×    1.00×      0.99–1.00
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 1
+
+from() of 1048576 elements, free(): 3 processes, by the median round
+                         1       2       3   median          range
+  reused block       1.02×   1.00×   1.00×    1.00×      1.00–1.02
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 2 and below in 1, and its interval showed a difference in none
+
+from() of 8,192 elements, 256 kept, on a fresh instance: 3 processes, by the median round
+                         1       2       3   median          range
+  fresh pages        1.00×   1.00×   1.01×    1.00×      1.00–1.01
+  fresh pages: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 2 and below in 1, and its interval showed a difference in none
+
+from() of a JS Array of 16 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  JS Array           0.90×   0.84×   0.96×    0.90×      0.84–0.96
+  JS Array: round by round, head faster, beyond the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 3
+
+from() of a view of its own memory, 16 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  own view           0.82×   0.85×   0.97×    0.85×      0.82–0.97
+  own view: round by round, head faster, beyond the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 3
+
+from() of a view of its own memory, 1024 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  own view           0.95×   0.94×   0.98×    0.95×      0.94–0.98
+  own view: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 1 and below in 2, and its interval showed a difference in 1
+
+== the control: base, then an identical copy of base as head: the cross-process summary ==
+Head against base in 3 processes: each variant's ratio of head's time to base's in each, by the statistic that its pair leads with in the first, the median of the 3 ratios, and their range. Processes 1 and 3 loaded base first, and 2 head first.
+
+from() of 16 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  reused block       1.01×   1.00×   0.93×    1.00×      0.93–1.01
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 1
+
+from() of 1024 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  reused block       0.99×   1.01×   0.98×    0.99×      0.98–1.01
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 1 and below in 2, and its interval showed a difference in none
+
+from() of 65536 elements, free(): 3 processes, by the median round
+                         1       2       3   median          range
+  reused block       1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 2
+
+from() of 1048576 elements, free(): 3 processes, by the median round
+                         1       2       3   median          range
+  reused block       1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 3, and its interval showed a difference in none
+
+from() of 8,192 elements, 256 kept, on a fresh instance: 3 processes, by the median round
+                         1       2       3   median          range
+  fresh pages        1.00×   1.01×   1.00×    1.00×      1.00–1.01
+  fresh pages: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 1 and below in 2, and its interval showed a difference in none
+
+from() of a JS Array of 16 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  JS Array           0.98×   0.94×   0.90×    0.94×      0.90–0.98
+  JS Array: round by round, head faster, beyond the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 3
+
+from() of a view of its own memory, 16 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  own view           0.99×   0.95×   0.88×    0.95×      0.88–0.99
+  own view: within the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 2
+
+from() of a view of its own memory, 1024 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  own view           1.04×   1.04×   0.91×    1.04×      0.91–1.04
+  own view: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 2 and below in 1, and its interval showed a difference in none
+
+== head as base, then the property read as head: the cross-process summary ==
+Head against base in 3 processes: each variant's ratio of head's time to base's in each, by the statistic that its pair leads with in the first, the median of the 3 ratios, and their range. Processes 1 and 3 loaded base first, and 2 head first.
+
+from() of 16 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  reused block       0.97×   0.97×   0.99×    0.97×      0.97–0.99
+  reused block: round by round, head faster, beyond the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 3
+
+from() of 1024 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  reused block       0.98×   1.01×   0.97×    0.98×      0.97–1.01
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 1
+
+from() of 65536 elements, free(): 3 processes, by the median round
+                         1       2       3   median          range
+  reused block       0.99×   1.00×   0.99×    0.99×      0.99–1.00
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 1 and below in 2, and its interval showed a difference in 2
+
+from() of 1048576 elements, free(): 3 processes, by the median round
+                         1       2       3   median          range
+  reused block       1.00×   1.01×   1.01×    1.01×      1.00–1.01
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 3, and its interval showed a difference in 1
+
+from() of 8,192 elements, 256 kept, on a fresh instance: 3 processes, by the median round
+                         1       2       3   median          range
+  fresh pages        1.00×   0.99×   1.00×    1.00×      0.99–1.00
+  fresh pages: within the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in none
+
+from() of a JS Array of 16 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  JS Array           0.85×   0.97×   0.93×    0.93×      0.85–0.97
+  JS Array: round by round, head faster, beyond the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 3
+
+from() of a view of its own memory, 16 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  own view           0.83×   1.01×   0.96×    0.96×      0.83–1.01
+  own view: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 1 and below in 2, and its interval showed a difference in 2
+
+from() of a view of its own memory, 1024 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  own view           0.89×   1.01×   0.97×    0.97×      0.89–1.01
+  own view: within the A/A copy's noise: of 3 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in 1
+
+== the property read as base, then head as head: the cross-process summary ==
+Head against base in 3 processes: each variant's ratio of head's time to base's in each, by the statistic that its pair leads with in the first, the median of the 3 ratios, and their range. Processes 1 and 3 loaded base first, and 2 head first.
+
+from() of 16 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  reused block       1.07×   1.01×   1.06×    1.06×      1.01–1.07
+  reused block: round by round, head slower, beyond the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 3, and its interval showed a difference in 3
+
+from() of 1024 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  reused block       1.02×   1.00×   1.00×    1.00×      1.00–1.02
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 3, and its interval showed a difference in none
+
+from() of 65536 elements, free(): 3 processes, by the median round
+                         1       2       3   median          range
+  reused block       1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 3, and its interval showed a difference in 1
+
+from() of 1048576 elements, free(): 3 processes, by the median round
+                         1       2       3   median          range
+  reused block       1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  reused block: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 2 and below in 1, and its interval showed a difference in none
+
+from() of 8,192 elements, 256 kept, on a fresh instance: 3 processes, by the median round
+                         1       2       3   median          range
+  fresh pages        1.01×   1.01×   0.99×    1.01×      0.99–1.01
+  fresh pages: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 3, and its interval showed a difference in none
+
+from() of a JS Array of 16 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  JS Array           0.87×   1.05×   0.96×    0.96×      0.87–1.05
+  JS Array: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 1 and below in 2, and its interval showed a difference in 3
+
+from() of a view of its own memory, 16 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  own view           0.94×   1.01×   1.05×    1.01×      0.94–1.05
+  own view: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 2 and below in 1, and its interval showed a difference in 3
+
+from() of a view of its own memory, 1024 elements, free(): 3 processes, by the fastest round
+                         1       2       3   median          range
+  own view           0.97×   1.02×   1.03×    1.02×      0.97–1.03
+  own view: within the A/A copy's noise: of 3 processes, its ratio lay above the A/A copy's in 1 and below in 2, and its interval showed a difference in none
+
+== yarn bench:overhead, in separate processes of base's checkout and head's, alternating base, head, base, head, with benk's defaults ==
+The rows of from(), free() at 16, 1,024 and 65,536 elements: fastest and median round, spread, ratio to new Float64Array, its interval, heap and buffers:
+base-1
+  from(), free()                     65.4 ns    69.0 ns     7.6%    0.56×      0.53–0.57       192 B         0 B
+  from(), free()                      156 ns     172 ns     9.4%    0.33×      0.30–0.35       192 B         0 B
+  from(), free()                     8.34 µs    8.45 µs     2.0%    1.52×      1.37–1.63       382 B         0 B
+head-1
+  from(), free()                     68.4 ns    75.3 ns     4.8%    0.59×      0.55–0.63       192 B         0 B
+  from(), free()                      159 ns     169 ns     7.4%    0.32×      0.27–0.33       192 B         0 B
+  from(), free()                     8.36 µs    8.54 µs     3.1%    1.55×      1.47–1.64       383 B         0 B
+base-2
+  from(), free()                     65.2 ns    67.3 ns     5.1%    0.56×      0.51–0.56       192 B         0 B
+  from(), free()                      158 ns     172 ns     6.7%    0.37×      0.34–0.38       192 B         0 B
+  from(), free()                     8.36 µs    8.48 µs     2.3%    1.52×      1.46–1.64       382 B         0 B
+head-2
+  from(), free()                     68.4 ns    74.6 ns    12.3%    0.60×      0.59–0.63       192 B         0 B
+  from(), free()                      159 ns     179 ns     9.8%    0.35×      0.33–0.37       192 B         0 B
+  from(), free()                     8.35 µs    8.43 µs     1.5%    1.46×      1.34–1.54       347 B         0 B
+
+== the same, of base and the property read ==
+base-1
+  from(), free()                     64.5 ns    66.0 ns     2.2%    0.57×      0.56–0.57       192 B         0 B
+  from(), free()                      157 ns     167 ns     9.1%    0.33×      0.30–0.34       192 B         0 B
+  from(), free()                     8.38 µs    8.51 µs     2.2%    1.52×      1.37–1.62       382 B         0 B
+property-1
+  from(), free()                     66.6 ns    70.9 ns     7.3%    0.57×      0.45–0.58       192 B         0 B
+  from(), free()                      162 ns     176 ns     8.9%    0.34×      0.29–0.36       192 B         0 B
+  from(), free()                     8.36 µs    8.56 µs     6.3%    1.64×      1.48–1.68       347 B         0 B
+base-2
+  from(), free()                     64.6 ns    71.9 ns     6.1%    0.56×      0.56–0.61       192 B         0 B
+  from(), free()                      160 ns     178 ns    12.7%    0.37×      0.35–0.39       192 B         0 B
+  from(), free()                     8.36 µs    8.57 µs     4.1%    1.49×      1.43–1.56       382 B         0 B
+property-2
+  from(), free()                     66.5 ns    71.1 ns     8.9%    0.58×      0.54–0.58       192 B         0 B
+  from(), free()                      156 ns     176 ns     8.7%    0.33×      0.29–0.35       192 B         0 B
+  from(), free()                     8.37 µs    8.47 µs     2.6%    1.56×      1.51–1.66       382 B         0 B

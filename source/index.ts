@@ -4,7 +4,7 @@ import { SimdArray, type DType } from './array.ts';
 import { Cohorts } from './cohort.ts';
 import { compileGraph } from './compiler.ts';
 import { Expr, Graph, Reduction } from './expr.ts';
-import { instantiate, Heap, type Exports } from './heap.ts';
+import { byteOffsetOf, instantiate, Heap, type Exports } from './heap.ts';
 import {
     checkOperation,
     checkStatus,
@@ -109,14 +109,37 @@ export class Lanewise {
      * whose elements grow the instance's memory as they're read, as a getter
      * that allocates an array does: the growth detaches the view that `set()`
      * writes through, and the rest of its writes are dropped.
+     *
+     * A typed array over this instance's memory, as another array's `view()`
+     * or a subarray of one, is copied whole, though allocating the new array
+     * may grow the memory and detach it. A subclass's own `byteOffset` getter
+     * isn't called: the offset comes from the typed array itself. If the copy
+     * throws, the new array is freed at once, and the error propagates.
      */
     from<D extends DType>(values: ArrayLike<number>, dtype: D): SimdArray<D>;
     from<A extends ArrayLike<number>>(values: A): SimdArray<DTypeOf<A>>;
     from(values: ArrayLike<number>, dtype?: DType): SimdArray {
         const type = dtype ?? dtypeOf(values);
-        return new SimdArray(this.#cohorts, type, values.length, false).set(
-            values
-        );
+        // The allocation may grow the memory, which detaches the values if
+        // they're a view of it, and their byte offset with them
+        const memory = this.#heap.buffer();
+        const byteOffset = byteOffsetOf(values);
+
+        const array = new SimdArray(this.#cohorts, type, values.length, false);
+        try {
+            return array.set(values);
+        } catch (error) {
+            // A copy from a detached typed array throws a TypeError, so the
+            // copy's path checks for a grow only here
+            return copyAfterGrow(
+                this.#heap,
+                array,
+                values,
+                memory,
+                byteOffset,
+                error
+            );
+        }
     }
 
     /**
@@ -441,6 +464,33 @@ export class Lanewise {
 function throwKernelError(status: number, op: Opcode, dtype: DType): void {
     checkOperation(OPCODE_NAMES[op], dtype);
     checkStatus(status, 'kernel failed');
+}
+
+/**
+ * Copies `values` into `array` again, over the current memory, if they're a
+ * view of `memory` that the allocation of `array` detached by growing it.
+ * Otherwise, or if that copy throws too, frees `array` at once, where the
+ * registry would wait for the event loop, and throws the copy's error.
+ */
+function copyAfterGrow(
+    heap: Heap,
+    array: SimdArray,
+    values: ArrayLike<number>,
+    memory: ArrayBuffer,
+    byteOffset: number,
+    error: unknown
+): SimdArray {
+    const source = heap.reattach(values, memory, byteOffset, array.length);
+    if (source == null) {
+        array.free();
+        throw error;
+    }
+    try {
+        return array.set(source);
+    } catch (copyError) {
+        array.free();
+        throw copyError;
+    }
 }
 
 function dtypeOf(values: ArrayLike<number>): DType {

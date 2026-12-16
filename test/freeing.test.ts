@@ -67,6 +67,16 @@ function keepBesideForgotten(instance: Lanewise, count: number): SimdArray[] {
     return kept;
 }
 
+/** The value that `run` throws, or undefined */
+function thrownBy(run: () => unknown): unknown {
+    try {
+        run();
+    } catch (error) {
+        return error;
+    }
+    return undefined;
+}
+
 type Step =
     | { kind: 'create'; type: DType; length: number }
     | { kind: 'free' | 'forget'; at: number }
@@ -211,6 +221,52 @@ describe('freeing arrays', () => {
         for (const holder of holders) {
             expectSameElements(holder.view(), new Array<number>(16).fill(3));
         }
+    });
+
+    // Without free(), the copies would wait for the event loop, and 32 of 1
+    // MiB would grow the memory by about 32 MiB in this loop
+    it('frees a copy at once when an element getter throws, and throws its error', async () => {
+        const instance = await Lanewise.load();
+        const length = 128 * 1024;
+        const failure = new Error('the first element cannot be read');
+        let reads = 0;
+        const values = { length } as ArrayLike<number>;
+        Object.defineProperty(values, 0, {
+            get(): never {
+                reads++;
+                throw failure;
+            }
+        });
+        const before = memoryBytes(instance);
+
+        const errors = Array.from({ length: 32 }, () => thrownBy(() => instance.from(values)));
+        const after = memoryBytes(instance);
+        using next = instance.f64(length);
+
+        expect(errors.every(error => error === failure)).toBe(true);
+        expect(reads).toBe(32);
+        expect(after - before).toBeLessThan(4 * MiB);
+        // The freed block serves the next array without growing the memory
+        expect(memoryBytes(instance)).toBe(after);
+        expect(next).toHaveLength(length);
+    });
+
+    it('frees a copy at once when converting a view of its own memory throws after the memory grew', async () => {
+        const instance = await Lanewise.load();
+        const length = MiB;
+        using array = instance.f64(length);
+        const source = new BigInt64Array(array.view().buffer, array.pointer, length);
+        const before = source.buffer.byteLength;
+        // The error of the same conversion without growth
+        const mixed = thrownBy(() => new Float64Array(1).set(new BigInt64Array(1) as never));
+
+        expect(() => instance.from(source as unknown as ArrayLike<number>)).toThrow(mixed);
+        const after = memoryBytes(instance);
+        using next = instance.f64(length);
+
+        expect(after).toBeGreaterThan(before);
+        expect(memoryBytes(instance)).toBe(after);
+        expect(next).toHaveLength(length);
     });
 
     // Freed arrays that stay reachable must not keep their cohorts, and the

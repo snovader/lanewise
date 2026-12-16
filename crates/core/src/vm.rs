@@ -480,8 +480,7 @@ impl Program {
         // Only the program's registers are set: zeroing all MAX_REGS cost
         // about 3 ns a call, as much as a kernel's loop on a short array.
         let mut regs = Registers::new();
-        // Every block of the loop below has `block.min(len)` elements at most.
-        let first_fill = block.min(len);
+
         // SAFETY: from `base`, the scratch buffer holds acc_len elements, and
         // then `block` per constant and temporary, as holds() checked, so
         // each block's pointer, at acc_len + k * block for k < blocks, starts
@@ -492,7 +491,10 @@ impl Program {
             fill::<T, V>(base, T::ZERO, acc_len);
             for (k, &value) in self.consts.iter().enumerate() {
                 let p = base.add(acc_len + k * block);
-                fill::<T, V>(p, T::from_f64(value), first_fill);
+                // Fill whole vectors to avoid a scalar tail. The stride is
+                // capped at the run's length before rounding, so at most
+                // one wide vector per constant goes unused.
+                fill::<T, V>(p, T::from_f64(value), block);
                 regs.set(self.n_args + k, p);
             }
             for t in 0..self.n_temps {

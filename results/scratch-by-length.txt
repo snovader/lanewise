@@ -1,4 +1,4 @@
-Scratch blocks cut to a run's length: base is main at 4611500, head this change, whose Program::run_with cuts a block longer than the arrays to their length, rounded up to whole wide vectors, and starts the scratch's layout at an address aligned for v128. Both modules were built with yarn build:wasm: base 126,233 bytes, head 126,482 in sections 1 to 5. Section 6 measures 126,595 bytes, which gives a program without accumulators, constants or temporaries no pad, and so no scratch. Section 7 measures variants of it, and section 8 a build of 123,155 bytes, whose Scratch finds its address aligned for v128 when it grows, and whose Program chooses its automatic block once. Section 9 measures a build of 123,472 bytes, whose Scratch doubles no further than the program's blocks at their full size. Section 10 measures a build of 127,871 bytes, whose run takes smaller blocks that the scratch holds rather than grow it. Section 11 measures the change as it is, 128,510 bytes, which does so only for blocks of more than 32 KiB, and halves the blocks where the memory can't grow.
+Scratch blocks cut to a run's length: base is main at 4611500, head this change, whose Program::run_with cuts a block longer than the arrays to their length, rounded up to whole wide vectors, and starts the scratch's layout at an address aligned for v128. Both modules were built with yarn build:wasm: base 126,233 bytes, head 126,482 in sections 1 to 5. Section 6 measures 126,595 bytes, which gives a program without accumulators, constants or temporaries no pad, and so no scratch. Section 7 measures variants of it, and section 8 a build of 123,155 bytes, whose Scratch finds its address aligned for v128 when it grows, and whose Program chooses its automatic block once. Section 9 measures a build of 123,472 bytes, whose Scratch doubles no further than the program's blocks at their full size. Section 10 measures a build of 127,871 bytes, whose run takes smaller blocks that the scratch holds rather than grow it. Section 11 measures a build of 128,510 bytes, which does so only for blocks of more than 32 KiB, and halves the blocks where the memory can't grow. Section 12 measures the final build of 127,377 bytes, which fills whole vectors for constants.
 
 Node v26.15.0, V8 14.6.202.34-node.58, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register. Each checkout ran from a directory of its own, base from a worktree of main.
 
@@ -1008,3 +1008,97 @@ first run of an f32 program      241    233
 first run of an i32 program      305    285
 first run on 8192 f64, narrow    219    214
 first kernel call: f64 add       136    137
+
+12. Filling each constant's whole block
+
+The 16-element run at block 65,536 in section 11 took 1.09× main's time. Program::run_with filled each constant up to block.min(len). Now it fills the whole block. The VM already caps the block at the run's length before rounding it to whole wide vectors. Filling the padding costs less than a wide vector per constant on nonempty runs and one on empty runs. It changes neither the scratch allocation nor the elements read.
+
+For 16 f64 elements, both versions write 128 bytes per constant. The change is in the code generated for the fill. With --print-wasm-code, V8's optimized wide f64 run lost the minimum and the scalar remainder path, and restored three registers from the stack after the constant loop where it restored six. The scalar loop itself never ran at length 16. The timings don't identify the cost of any one instruction. The module shrank from 128,510 bytes to 127,377.
+
+Apple M2 Pro, macOS arm64, Node 26.15.0, V8 14.6.202.34-node.58. Before is 276e3be and main is 2ac0430. The section 4 groups ran with yarn bench:builds --processes 4, with both copies of the groups importing the same benk. Each row gives the ratios of this build's time to the named build's time in the four processes. The variants and the A/A copy ran interleaved. The machine was busy, with a one-minute load average of 15.9 during the first comparison. The first process's 16-element runs had interquartile ranges over half their medians, so the comparison with 276e3be was repeated.
+
+Steady calls, compared with main                                     1      2      3      4   median
+x * 1.25 + 2.5, 16 elements, JS loop (control)                    1.00×  1.00×  1.01×  1.00×    1.00×
+x * 1.25 + 2.5, 16 elements, block auto                           0.92×  0.93×  1.02×  0.92×    0.93×
+x * 1.25 + 2.5, 16 elements, block 65536                          0.98×  1.00×  0.99×  0.97×    0.99×
+x * 1.25 + 2.5, 1024 elements, block 65536                        0.98×  0.97×  0.98×  0.97×    0.98×
+x * 1.25 + 2.5, 65536 elements (full-size control), block 65536   1.01×  1.00×  1.02×  1.04×    1.02×
+x * 1.25 + 2.5, alternating 16 / 65536, block 65536               1.01×  1.04×  1.03×  1.02×    1.03×
+x * 1.25 + 2.5, 16 to 65536, doubling, block 65536                1.01×  1.01×  0.97×  1.01×    1.01×
+x * 1.25 + 2.5, 16 to 65536, doubling, block auto                 0.91×  0.91×  0.90×  0.90×    0.91×
+sum(x * y), 16 elements, block 65536                              1.07×  1.05×  1.01×  1.00×    1.05×
+sum(x * y), 16 elements, block auto                               1.07×  0.99×  0.99×  0.99×    0.99×
+
+x * 1.25 + 2.5, 16 elements, block 65536, compared with 276e3be
+First comparison                                                  0.93×  0.93×  0.91×  0.93×    0.93×
+Repeat                                                            0.91×  1.01×  0.93×  0.94×    0.94×
+
+benk placed all the four-process comparisons above within the A/A copy's noise. The 1.09× slowdown against main did not recur. In a separate sweep of lengths at block 65,536 against 276e3be, benk found faster calls beyond that noise at 15 and 16 elements.
+
+Elements         1       8      15      16      17      32     256    1024   65536
+Process 1    1.01×   0.96×   0.86×   0.93×   1.02×   0.94×   1.00×   0.99×   0.99×
+Process 2    1.01×   0.97×   0.86×   0.89×   1.00×   1.01×   0.99×   1.00×   1.00×
+
+The 27 compiled groups from benchmarks/build-groups.ts ran against 276e3be with yarn bench:builds --filter compiled --processes 2 --sample-ms 3. Every group was within the A/A copy's noise. The hypot expression on 65,536 elements took 1.13× and 1.01×. In the first process the interquartile range was 90% of the median for this build and 102% for 276e3be.
+
+First calls in fresh processes, yarn bench:cold-start --runs 40. Times in µs, [1] before and [2] after.
+
+                                [1] fastest  median  slowest  [2] fastest  median  slowest
+import                                  3736    7170   11454          3970    7107   14607
+Lanewise.load()                          120     143     389           124     136    2092
+4 f64 arrays of 16                       359     383     945           354     387    1503
+first compile(): f64 a * b + c           768     813    7075           768     825    2712
+first run                                297     308     722           288     313    1998
+second run                              9.17    9.85    44.7          9.00    10.7    35.8
+first run of an f32 program              225     235    1108           218     235    1257
+second run of the f32 program           7.87    9.17    73.8          7.62    9.38     145
+first run of an i32 program              281     291    1439           267     278    1945
+second run of the i32 program           6.92    7.98    49.1          6.92    8.33    63.2
+first run on 8192 f64, narrow            214     228    1609           203     211    2170
+second run on them                      15.3    17.5    71.3          16.2    17.2    50.6
+first kernel call: f64 add               135     147     499           137     143     350
+second kernel call                      5.08    5.56    17.2          5.00    5.42    15.7
+
+First runs on 101 fresh instances, as in section 11. Medians in µs with the interquartile range. The first run on 16 elements at block 65,536 has wide, overlapping ranges. Base is 276e3be.
+
+first run, 16, block 65536
+  base 1.4 µs [1.2–3.3]; base A/A 1.5 µs [1.2–3.5]; head 1.7 µs [1.3–3.6]
+  head/base 1.18×, A/A 1.09×
+first run, 16, auto
+  base 1.1 µs [0.9–1.3]; base A/A 1.2 µs [1.0–1.8]; head 1.3 µs [1.2–2.1]
+  head/base 1.18×, A/A 1.04×
+first run, 65536, block 65536 (control)
+  base 123.4 µs [118.0–201.3]; base A/A 127.0 µs [116.9–207.1]; head 124.3 µs [118.1–198.4]
+  head/base 1.01×, A/A 1.03×
+first pass, doubling 16..65536, block 65536
+  base 129.8 µs [125.0–227.8]; base A/A 132.5 µs [125.8–233.4]; head 139.5 µs [128.5–236.6]
+  head/base 1.08×, A/A 1.02×
+first pass, doubling 16..65536, auto
+  base 47.7 µs [46.8–95.5]; base A/A 47.9 µs [46.9–95.8]; head 49.7 µs [48.5–98.5]
+  head/base 1.04×, A/A 1.00×
+first pass, alternating 16/65536, block 65536
+  base 344.8 µs [334.7–618.3]; base A/A 342.7 µs [332.9–587.5]; head 343.5 µs [332.9–463.6]
+  head/base 1.00×, A/A 0.99×
+
+On repeating the first run on 16 elements at block 65,536, the median was 1.1 µs before and 1.3 µs after. Exchanging the builds' places gave 1.1 µs before and 1.0 µs after. With the automatic block the two runs gave 0.9 and 1.1 µs, then 1.2 and 0.9 µs. The slower median followed the build's place.
+
+First passes over rising lengths as in section 9. The control is the A/A copy of 276e3be.
+
+rising by 16 to 65,536, block 65,536: 4096 runs, median of 15 fresh instances
+  before       162.37 ms [118.46–189.60]   pages 55
+  control      166.06 ms [135.79–211.68]   pages 55
+  after        166.66 ms [138.05–182.00]   pages 55
+rising by 16 to 65,536, block auto: 4096 runs, median of 15 fresh instances
+  before       139.86 ms [119.00–153.16]   pages 37
+  control      143.06 ms [116.37–154.86]   pages 37
+  after        140.16 ms [126.15–151.13]   pages 37
+rising by 1 to 4,096, block 65,536: 4096 runs, median of 15 fresh instances
+  before        11.00 ms [6.88–17.71]   pages 25
+  control       11.15 ms [7.05–16.23]   pages 25
+  after          8.54 ms [6.97–20.60]   pages 25
+doubling 16 to 65,536, block 65,536: 13 runs, median of 15 fresh instances
+  before         0.22 ms [0.19–2.15]   pages 37
+  control        0.21 ms [0.20–0.38]   pages 37
+  after          0.21 ms [0.19–0.48]   pages 37
+
+Under --wasm-max-mem-pages=64, the three allocation orders from section 10 each stayed at 55 pages. Switching programs as in section 11 returned 409,600 at 55 pages.

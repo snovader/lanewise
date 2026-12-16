@@ -25,6 +25,14 @@ impl ElementType {
         }
     }
 
+    /// The bytes of one element.
+    pub fn size(self) -> usize {
+        match self {
+            ElementType::F64 => 8,
+            ElementType::F32 | ElementType::I32 => 4,
+        }
+    }
+
     pub fn is_float(self) -> bool {
         matches!(self, ElementType::F64 | ElementType::F32)
     }

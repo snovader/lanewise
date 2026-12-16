@@ -3,7 +3,7 @@
 // test file in a process of its own.
 import { setFlagsFromString } from 'node:v8';
 import { describe, expect, it } from 'hypotes';
-import { Lanewise } from 'lanewise';
+import { Lanewise, type DType } from 'lanewise';
 
 const PAGE_BYTES = 64 * 1024;
 const PAGE_ELEMENTS = PAGE_BYTES / Float64Array.BYTES_PER_ELEMENT;
@@ -14,7 +14,47 @@ function memoryPages(simd: Lanewise): number {
     return probe.view().buffer.byteLength / PAGE_BYTES;
 }
 
+/**
+ * Pages of a fresh instance's memory after it runs `x * 1.25 + 2.5`, whose
+ * constants take two scratch blocks, twice on `length` elements in place
+ */
+async function pagesAfterRuns(
+    type: DType,
+    length: number,
+    block: number
+): Promise<{ before: number; after: number; detached: boolean }> {
+    const simd = await Lanewise.load();
+    using a = simd[type](length).fill(2);
+    using program = simd.compile(x => x.mul(1.25).add(2.5), { dtype: type, block });
+    const view = a.view();
+    const before = memoryPages(simd);
+
+    program.run(a, a);
+    program.run(a, a);
+
+    return { before, after: memoryPages(simd), detached: view.buffer.byteLength === 0 };
+}
+
 describe('linear memory', () => {
+    it('does not grow for the scratch of a short run with the largest block', async () => {
+        // Two f64 blocks of 65,536 took 1 MiB of scratch for 16 elements
+        const { before, after, detached } = await pagesAfterRuns('f64', 16, 2 ** 16);
+
+        expect(after).toBe(before);
+        expect(detached).toBe(false);
+    });
+
+    it('takes as much memory for a short run with the largest block as with the automatic one', async () => {
+        for (const type of ['f64', 'f32'] as const) {
+            for (const length of [16, 1024]) {
+                const largest = await pagesAfterRuns(type, length, 2 ** 16);
+                const automatic = await pagesAfterRuns(type, length, 0);
+
+                expect(largest.after).toBe(automatic.after);
+            }
+        }
+    });
+
     it('grows in few steps as arrays accumulate, each by half the memory at most', async () => {
         const simd = await Lanewise.load();
         const sizes = [memoryPages(simd)];

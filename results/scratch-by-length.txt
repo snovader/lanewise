@@ -1,0 +1,804 @@
+Scratch blocks cut to a run's length: base is main at 4611500, head this change, whose Program::run_with cuts a block longer than the arrays to their length, rounded up to whole wide vectors, and starts the scratch's layout at an address aligned for v128. Both modules were built with yarn build:wasm: base 126,233 bytes, head 126,482 in sections 1 to 5. Section 6 measures 126,595 bytes, which gives a program without accumulators, constants or temporaries no pad, and so no scratch. Section 7 measures variants of it, and section 8 the change as it is, 123,155 bytes, whose Scratch finds its address aligned for v128 when it grows, and whose Program chooses its automatic block once.
+
+Node v26.15.0, V8 14.6.202.34-node.58, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register. Each checkout ran from a directory of its own, base from a worktree of main.
+
+1. Linear memory
+
+On a fresh instance, x * 1.25 + 2.5 on an f64 array of `length` elements, in place, with its two constants' scratch blocks: the memory's bytes, by a.view().buffer.byteLength, before the first run, after it, and after a second, and whether the view taken before the first run was detached. The scratch that the first run asks for is 2 * block elements: base's block is the chosen one, rounded up to 16, and head's at most the length, rounded up the same, and 1 more element to align it. A Vec that grows from empty allocates exactly what it's asked for, and twice its capacity at least after that.
+
+base
+length   block   before      after 1st   after 2nd   detached   scratch asked, bytes
+16       0       1,638,400   1,638,400   1,638,400   no         16,384
+16       1024    1,638,400   1,638,400   1,638,400   no         16,384
+16       65536   1,638,400   2,752,512   2,752,512   yes        1,048,576
+1024     0       1,638,400   1,638,400   1,638,400   no         16,384
+1024     1024    1,638,400   1,638,400   1,638,400   no         16,384
+1024     65536   1,638,400   2,752,512   2,752,512   yes        1,048,576
+65536    0       1,703,936   1,703,936   1,703,936   no         16,384
+65536    1024    1,703,936   1,703,936   1,703,936   no         16,384
+65536    65536   1,703,936   2,818,048   2,818,048   yes        1,048,576
+
+head
+length   block   before      after 1st   after 2nd   detached   scratch asked, bytes
+16       0       1,638,400   1,638,400   1,638,400   no         264
+16       1024    1,638,400   1,638,400   1,638,400   no         264
+16       65536   1,638,400   1,638,400   1,638,400   no         264
+1024     0       1,638,400   1,638,400   1,638,400   no         16,392
+1024     1024    1,638,400   1,638,400   1,638,400   no         16,392
+1024     65536   1,638,400   1,638,400   1,638,400   no         16,392
+65536    0       1,703,936   1,703,936   1,703,936   no         16,392
+65536    1024    1,703,936   1,703,936   1,703,936   no         16,392
+65536    65536   1,703,936   2,818,048   2,818,048   yes        1,048,584
+
+One program on a fresh instance, over a sequence of lengths, each array allocated before its run and freed after it: the memory's bytes at the start and the end, and the runs during which it grew.
+
+                                 block   base start → end          grows   head start → end          grows
+16 → 65,536, doubling            auto    1,638,400 → 2,424,832     0       1,638,400 → 2,424,832     0
+alternating 16 / 65,536          auto    1,638,400 → 2,424,832     0       1,638,400 → 2,424,832     0
+65,536 → 16, halving             auto    1,638,400 → 2,424,832     0       1,638,400 → 2,424,832     0
+16 → 65,536, doubling            65536   1,638,400 → 2,752,512     1       1,638,400 → 3,604,480     1
+alternating 16 / 65,536          65536   1,638,400 → 2,752,512     1       1,638,400 → 3,604,480     1
+65,536 → 16, halving             65536   1,638,400 → 3,604,480     1       1,638,400 → 3,604,480     1
+
+With a block of 65,536, a sequence that starts short ends with 832 KiB more memory in head, as base's does when it starts long: the scratch's 1 MiB is allocated after the first array of 65,536 elements, beside it, rather than before it. Freeing the old buffer before a grow, rather than reallocating, ended the same, 3,604,480 bytes, so it's where the buffer lands, not a reallocation's peak. Either build grows the memory once.
+
+2. First runs
+
+x * 1.25 + 2.5 on fresh instances, 101 of each build and case after 5 discarded, interleaved in one process, in alternating order, with base's library imported a second time as the A/A copy: the time of the program's runs over arrays allocated before them, which includes the scratch's allocation, the memory's growth and the zeroing of new scratch. Medians, and the interquartile range.
+
+first run, 16 elements, block 65536
+  base 69.2 µs [65.5–72.6]; base A/A 69.6 µs [66.8–75.9]; head 1.0 µs [0.9–1.3]
+  head/base 0.01×, A/A 1.01×
+first run, 16 elements, auto
+  base 1.9 µs [1.8–2.0]; base A/A 2.0 µs [1.8–2.2]; head 1.0 µs [0.9–1.1]
+  head/base 0.50×, A/A 1.02×
+first run, 65536 elements, block 65536 (control)
+  base 120.7 µs [116.9–128.1]; base A/A 121.7 µs [117.9–129.9]; head 117.1 µs [112.5–123.2]
+  head/base 0.97×, A/A 1.01×
+first pass, 13 runs doubling 16 to 65536, block 65536
+  base 175.2 µs [170.1–184.0]; base A/A 176.1 µs [170.5–183.1]; head 170.6 µs [164.7–179.8]
+  head/base 0.97×, A/A 1.00×
+first pass, 13 runs doubling 16 to 65536, auto
+  base 49.0 µs [48.8–49.4]; base A/A 49.1 µs [48.8–49.8]; head 44.6 µs [44.1–46.1]
+  head/base 0.91×, A/A 1.00×
+first pass, 12 runs alternating 16 / 65536, block 65536
+  base 322.1 µs [315.3–330.4]; base A/A 322.3 µs [316.3–331.7]; head 320.0 µs [315.4–333.3]
+  head/base 0.99×, A/A 1.00×
+
+Head's scratch grows in steps where base's took its whole block at once, and none of these took longer for it.
+
+3. Steady calls
+
+yarn bench:builds --base <base>/benchmarks/build-groups.ts --head benchmarks/build-groups.ts --processes 4, with the script's defaults: 40 warm-up rounds of 5 ms, and at least 31 rounds of 5 ms. A first run, without the scratch's alignment, took 2.29× as long as base for compiled sum(a * b) at 1 element, 2.01× at 16 and 1.58× at 256, and 1.14× and 1.10× for the hypot expression at 16 and 256, in each of 4 processes, beyond the A/A copy's noise. With the two builds exchanged as base and head, in 1 process, this change's build was the slower again, at 2.3×, so it was of the build, not of its place in the comparison. sum(a * b) at 1 element took 70 ns where base took 30 ns, a constant 37 to 40 ns more at every short length. In a CPU profile the time was in one WebAssembly function, the VM's for f64, and with --no-liftoff, --no-maglev or --no-wasm-inlining it stayed. The same program in a loop of its own took 31 to 33 ns in both builds, even after the expressions' groups were built in another order: it took the groups of build-groups.ts, in its order, to reproduce it. A Vec<f64>'s buffer is aligned for 8 bytes, as dlmalloc's allocations on wasm32 are, and the VM's vectors are unaligned v128s. Base's scratch took its whole block at its first run, and head's grew to it in steps, so the two lie at other addresses; neither build aligned it. Starting the layout at the first element aligned for v128 made sum(a * b) at 1 element take 33.9 ns in both builds, and the hypot expression at 16 elements 48.9 ns where base took 48.0. Base can meet the same wherever an allocation leaves its scratch unaligned. The run with the alignment:
+
+Head against base in 4 processes: each variant's ratio of head's time to base's in each, by the statistic that its pair leads with in the first, the median of the 4 ratios, and their range. Processes 1 and 3 loaded base first, and 2 and 4 head first.
+
+a * b + c, 1 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            0.99×   1.00×   1.00×   1.00×    1.00×      0.99–1.00
+  compiled           0.92×   1.02×   1.01×   0.93×    1.01×      0.92–1.02
+  mulAdd kernel      1.02×   0.99×   1.02×   0.99×    1.02×      0.99–1.02
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in 4
+  mulAdd kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 3
+
+a * b + c, 16 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            0.98×   1.00×   1.00×   1.00×    1.00×      0.98–1.00
+  compiled           0.93×   1.02×   1.01×   0.93×    1.01×      0.93–1.02
+  mulAdd kernel      1.02×   0.99×   1.07×   1.00×    1.02×      0.99–1.07
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in 4
+  mulAdd kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 2
+
+a * b + c, 256 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            0.99×   1.00×   1.00×   1.00×    1.00×      0.99–1.00
+  compiled           0.96×   1.01×   1.02×   0.98×    1.01×      0.96–1.02
+  mulAdd kernel      0.99×   1.00×   1.02×   0.99×    1.00×      0.99–1.02
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in 4
+  mulAdd kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in 2
+
+a * b + c, 4096 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  compiled           1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  mulAdd kernel      1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in none
+  mulAdd kernel: within the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 1
+
+a * b + c, 65536 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   1.00×   1.01×    1.00×      1.00–1.01
+  compiled           1.01×   1.00×   1.00×   1.02×    1.01×      1.00–1.02
+  mulAdd kernel      1.00×   1.00×   1.00×   1.01×    1.00×      1.00–1.01
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 1
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+  mulAdd kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 1
+
+sqrt(a * a + b * b) * c - 1, 1 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   1.00×   0.99×    1.00×      0.99–1.00
+  compiled           1.02×   0.97×   1.01×   1.01×    1.01×      0.97–1.02
+  6 kernel calls     0.99×   1.00×   1.00×   1.00×    1.00×      0.99–1.00
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 2
+  6 kernel calls: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in 2
+
+sqrt(a * a + b * b) * c - 1, 16 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  compiled           0.94×   1.02×   1.01×   0.96×    1.01×      0.94–1.02
+  6 kernel calls     0.98×   0.98×   1.01×   1.00×    1.00×      0.98–1.01
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in 4
+  6 kernel calls: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in 4
+
+sqrt(a * a + b * b) * c - 1, 256 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            0.99×   1.00×   1.00×   1.00×    1.00×      0.99–1.00
+  compiled           0.88×   0.91×   0.91×   0.90×    0.91×      0.88–0.91
+  6 kernel calls     0.97×   1.00×   1.00×   1.00×    1.00×      0.97–1.00
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in none
+  compiled: round by round, head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+  6 kernel calls: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 2
+
+sqrt(a * a + b * b) * c - 1, 4096 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  compiled           0.93×   0.93×   0.93×   0.93×    0.93×      0.93–0.93
+  6 kernel calls     1.00×   1.00×   1.01×   1.01×    1.01×      1.00–1.01
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in none
+  compiled: head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+  6 kernel calls: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 2
+
+sqrt(a * a + b * b) * c - 1, 65536 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  JS loop            0.99×   1.00×   1.00×   1.01×    1.00×      0.99–1.01
+  compiled           0.99×   0.99×   0.99×   1.00×    0.99×      0.99–1.00
+  6 kernel calls     1.00×   1.01×   1.00×   1.01×    1.01×      1.00–1.01
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in 1
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 2
+  6 kernel calls: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in none
+
+sum(a * b), 1 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            0.99×   1.00×   1.00×   1.00×    1.00×      0.99–1.00
+  compiled           1.00×   1.01×   0.99×   1.01×    1.01×      0.99–1.01
+  dot kernel         1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 1
+  dot kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in none
+
+sum(a * b), 16 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  compiled           1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  dot kernel         1.02×   0.99×   1.00×   1.00×    1.00×      0.99–1.02
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in none
+  dot kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in 1
+
+sum(a * b), 256 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  compiled           1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  dot kernel         1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+  dot kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in none
+
+sum(a * b), 4096 elements: 4 processes, by the round that each pair leads with
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   1.00×   0.99×    1.00×      0.99–1.00
+  compiled           1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  dot kernel         1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  JS loop: by the median round
+  compiled: by the fastest round
+  dot kernel: by the fastest round
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in 1
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 1
+  dot kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+
+sum(a * b), 65536 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   0.97×   1.01×    1.00×      0.97–1.01
+  compiled           1.00×   1.01×   1.01×   1.00×    1.01×      1.00–1.01
+  dot kernel         1.00×   1.01×   1.00×   1.00×    1.00×      1.00–1.01
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in 1
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 1
+  dot kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in none
+
+f32 program, 1 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.02×   1.00×   1.00×   1.00×    1.00×      1.00–1.02
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in none
+
+f32 program, 16 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           0.96×   1.01×   1.01×   0.95×    1.01×      0.95–1.01
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in 4
+
+f32 program, 256 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           0.95×   0.99×   0.98×   0.95×    0.98×      0.95–0.99
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 3
+
+f32 program, 4096 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           0.97×   0.97×   0.97×   0.97×    0.97×      0.97–0.97
+  compiled: head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+
+f32 program, 65536 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in none
+
+i32 program, 1 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           0.99×   0.98×   0.97×   0.99×    0.99×      0.97–0.99
+  compiled: round by round, head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+
+i32 program, 16 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           0.95×   1.03×   1.03×   0.96×    1.03×      0.95–1.03
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in 4
+
+i32 program, 256 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           0.97×   1.00×   1.01×   0.98×    1.00×      0.97–1.01
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in 3
+
+i32 program, 4096 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           0.92×   0.92×   0.92×   0.92×    0.92×      0.92–0.92
+  compiled: head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+
+i32 program, 65536 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in none
+
+4. Steady calls on short arrays with long blocks, and on changing lengths
+
+The same script, with --base and --head naming two copies of one module that makes these groups from each checkout's library, x * 1.25 + 2.5 and sum(x * y) on f64, each variant on 4 sets of arrays in turn: a JS loop as the control, 16 and 1,024 elements with the largest block, 65,536 elements with it as the full-size control, and one program on 16 and 65,536 elements in turn, and on 16 to 65,536 doubling, whose scratch was grown before the rounds. These are steady calls: neither build allocates in them.
+
+Head against base in 4 processes: each variant's ratio of head's time to base's in each, by the statistic that its pair leads with in the first, the median of the 4 ratios, and their range. Processes 1 and 3 loaded base first, and 2 and 4 head first.
+
+x * 1.25 + 2.5, 16 elements, JS loop (control): 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+
+x * 1.25 + 2.5, 16 elements, block auto: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.04×   1.06×   1.02×   1.00×    1.04×      1.00–1.06
+  compiled: round by round, head slower, beyond the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 4
+
+x * 1.25 + 2.5, 16 elements, block 65536: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.01×   1.00×   1.04×   1.00×    1.01×      1.00–1.04
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 3
+
+x * 1.25 + 2.5, 1024 elements, block 65536: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           0.99×   0.99×   1.00×   1.00×    1.00×      0.99–1.00
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 1
+
+x * 1.25 + 2.5, 65536 elements (full-size control), block 65536: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           1.00×   1.00×   1.00×   0.99×    1.00×      0.99–1.00
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in 1
+
+x * 1.25 + 2.5, alternating 16 / 65536, block 65536: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           1.00×   1.00×   1.00×   1.02×    1.00×      1.00–1.02
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 1
+
+x * 1.25 + 2.5, 16 to 65536, doubling, block 65536: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           1.00×   1.00×   1.00×   1.01×    1.00×      1.00–1.01
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+
+x * 1.25 + 2.5, 16 to 65536, doubling, block auto: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           1.01×   1.01×   1.01×   1.00×    1.01×      1.00–1.01
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 2
+
+sum(x * y), 16 elements, block 65536: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.07×   1.02×   1.01×   1.01×    1.02×      1.01–1.07
+  compiled: round by round, head slower, beyond the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 4
+
+sum(x * y), 16 elements, block auto: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.06×   0.99×   1.02×   1.00×    1.02×      0.99–1.06
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 2
+
+At 16 elements, head took 1.2 ns more a call for x * 1.25 + 2.5 with the automatic block, 28.9 ns against 27.7 ns in the first process, and 2.1 ns more for sum(x * y) with the largest block, 32.6 against 30.5 ns, beyond the A/A copy's noise. In build-groups.ts, the short calls' medians were 0.99× to 1.03×, within it. The load average was 4.3 before the runs of sections 3 and 4 and 1.7 after them.
+
+5. First calls in fresh processes
+
+yarn bench:cold-start --runs 40 --checkout <main> --checkout ., where [1] is main at 4611500, its module built with yarn build:wasm, 126,233 bytes, and [2] this change, 126,482 bytes. The kernel's first call, which neither changes, is the control. A run of 20 processes before it gave the first run 316 µs and 327 µs, by the medians, and the others within a few µs.
+
+Node 26.15.0, V8 14.6.202.34-node.58, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register.
+40 fresh processes per checkout, in turn: the fastest, median and slowest, in µs.
+                                [1] fastest  median  slowest  [2] fastest  median  slowest
+import                                  3315    3775    4595          3271    3838    4690
+Lanewise.load()                          108     125     179           109     126     214
+4 f64 arrays of 16                       326     352     652           326     354     405
+first compile(): f64 a * b + c           705     749     853           698     745     845
+first run                                292     309     392           309     326     440
+second run                              8.37    8.75    24.0          8.29    8.75    15.0
+first run of an f32 program              233     242     287           238     247     974
+second run of the f32 program           7.33    7.85    14.1          7.42    8.46    14.4
+first run of an i32 program              291     305     392           292     306     572
+second run of the i32 program           6.71    7.56    20.5          6.79    7.52    42.9
+first run on 8192 f64, narrow            209     219     381           213     224     258
+second run on them                      14.8    15.4    67.0          15.0    15.6    26.8
+first kernel call: f64 add               130     137     774           131     137     159
+second kernel call                      4.75    4.92    9.42          4.63    4.88    8.67
+
+The first run of the f64 program took 17 µs longer, by the fastest and the median, the f32 program's and the narrow f64 run's about 5 µs, and the i32 program's the same. The f64 program, a * b + c, has no constants or temporaries, so main's first run allocates no scratch, where this change's allocates the element that aligns it, through the Vec's growth, which V8 then compiles on its first call. Section 6 checks that cause.
+
+6. Without the pad for a program that lays out nothing
+
+The change as it is adds the pad only when the scratch holds accumulators, constants or temporaries, so a * b + c takes none and allocates none. Main is 4611500, built again, 126,233 bytes, and head 126,595.
+
+yarn bench:cold-start --runs 40 --checkout <main> --checkout .:
+
+Node 26.15.0, V8 14.6.202.34-node.58, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register.
+40 fresh processes per checkout, in turn: the fastest, median and slowest, in µs.
+                                [1] fastest  median  slowest  [2] fastest  median  slowest
+import                                  3230    3577    4190          3336    3633    5704
+Lanewise.load()                          106     118     148           107     119     153
+4 f64 arrays of 16                       316     336     409           315     341     513
+first compile(): f64 a * b + c           696     726     813           700     724     914
+first run                                288     302     329           290     303     400
+second run                              8.37    8.85    9.67          8.50    8.87    62.7
+first run of an f32 program              230     242     258           232     244     325
+second run of the f32 program           7.50    7.92    13.3          7.46    7.98    15.1
+first run of an i32 program              291     299     321           291     297     353
+second run of the i32 program           6.62    7.27    8.17          6.79    7.42    11.2
+first run on 8192 f64, narrow            209     219     242           215     223     251
+second run on them                      14.9    15.8    20.6          14.7    15.6    20.0
+first kernel call: f64 add               130     136     152           129     135     153
+second kernel call                      4.71    5.00    6.67          4.63    4.92    5.38
+
+The first run of the f64 program took 303 µs where main's took 302, and 290 µs where main's took 288 by the fastest, so the 17 µs of section 5 were the pad's allocation. The narrow f64 run's first still took 4 µs longer, by the median and the fastest, 223 and 219 µs.
+
+yarn bench:builds --base <main>/benchmarks/build-groups.ts --head benchmarks/build-groups.ts --processes 4. The load average was 2.2 before the run and 6.5 after it.
+
+Head against base in 4 processes: each variant's ratio of head's time to base's in each, by the statistic that its pair leads with in the first, the median of the 4 ratios, and their range. Processes 1 and 3 loaded base first, and 2 and 4 head first.
+
+a * b + c, 1 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            1.03×   1.00×   1.00×   1.01×    1.01×      1.00–1.03
+  compiled           0.93×   1.02×   1.10×   1.00×    1.02×      0.93–1.10
+  mulAdd kernel      1.01×   1.00×   1.12×   1.00×    1.01×      1.00–1.12
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in 1
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 4
+  mulAdd kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 2
+
+a * b + c, 16 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  compiled           0.94×   1.02×   1.08×   1.03×    1.03×      0.94–1.08
+  mulAdd kernel      1.03×   0.97×   1.00×   0.99×    1.00×      0.97–1.03
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 4
+  mulAdd kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 2
+
+a * b + c, 256 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  compiled           0.97×   1.01×   1.01×   1.01×    1.01×      0.97–1.01
+  mulAdd kernel      0.98×   1.01×   0.99×   0.98×    0.99×      0.98–1.01
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 3, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 3
+  mulAdd kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in 1
+
+a * b + c, 4096 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  compiled           1.00×   1.00×   1.00×   0.99×    1.00×      0.99–1.00
+  mulAdd kernel      1.00×   1.00×   1.00×   0.99×    1.00×      0.99–1.00
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in none
+  mulAdd kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in 1
+
+a * b + c, 65536 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  compiled           1.01×   1.00×   1.00×   1.01×    1.01×      1.00–1.01
+  mulAdd kernel      0.99×   1.00×   1.02×   1.02×    1.02×      0.99–1.02
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 1
+  mulAdd kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 2
+
+sqrt(a * a + b * b) * c - 1, 1 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            1.01×   1.00×   1.00×   1.00×    1.00×      1.00–1.01
+  compiled           0.98×   0.98×   0.98×   0.99×    0.98×      0.98–0.99
+  6 kernel calls     1.00×   0.99×   1.00×   1.00×    1.00×      0.99–1.00
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 3
+  6 kernel calls: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in 1
+
+sqrt(a * a + b * b) * c - 1, 16 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            1.00×   0.99×   1.00×   1.00×    1.00×      0.99–1.00
+  compiled           0.96×   1.02×   1.06×   1.02×    1.02×      0.96–1.06
+  6 kernel calls     1.01×   1.00×   1.00×   0.98×    1.00×      0.98–1.01
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 3
+  6 kernel calls: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in 1
+
+sqrt(a * a + b * b) * c - 1, 256 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  compiled           0.93×   0.93×   0.93×   0.93×    0.93×      0.93–0.93
+  6 kernel calls     1.02×   0.99×   1.00×   0.98×    1.00×      0.98–1.02
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+  compiled: round by round, head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+  6 kernel calls: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in 2
+
+sqrt(a * a + b * b) * c - 1, 4096 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  compiled           0.93×   0.93×   0.92×   0.92×    0.93×      0.92–0.93
+  6 kernel calls     1.01×   1.00×   1.00×   1.00×    1.00×      1.00–1.01
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in none
+  compiled: head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+  6 kernel calls: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in 1
+
+sqrt(a * a + b * b) * c - 1, 65536 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   0.99×   1.01×    1.00×      0.99–1.01
+  compiled           1.00×   1.00×   1.01×   1.02×    1.01×      1.00–1.02
+  6 kernel calls     1.00×   1.01×   0.99×   1.00×    1.00×      0.99–1.01
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in none
+  6 kernel calls: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+
+sum(a * b), 1 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            0.98×   0.99×   0.99×   0.99×    0.99×      0.98–0.99
+  compiled           1.01×   1.03×   1.01×   0.99×    1.01×      0.99–1.03
+  dot kernel         1.00×   1.00×   0.99×   1.02×    1.00×      0.99–1.02
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 1
+  dot kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+
+sum(a * b), 16 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            1.00×   0.99×   1.00×   1.00×    1.00×      0.99–1.00
+  compiled           1.01×   1.01×   1.01×   1.00×    1.01×      1.00–1.01
+  dot kernel         1.00×   0.99×   1.00×   1.01×    1.00×      0.99–1.01
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 2
+  dot kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in none
+
+sum(a * b), 256 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            0.99×   1.00×   1.00×   1.00×    1.00×      0.99–1.00
+  compiled           0.99×   1.00×   1.00×   1.01×    1.00×      0.99–1.01
+  dot kernel         1.00×   1.01×   1.00×   1.00×    1.00×      1.00–1.01
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+  dot kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+
+sum(a * b), 4096 elements: 4 processes, by the round that each pair leads with
+                         1       2       3       4   median          range
+  JS loop            1.02×   1.00×   1.01×   1.00×    1.01×      1.00–1.02
+  compiled           1.03×   1.00×   1.00×   0.99×    1.00×      0.99–1.03
+  dot kernel         1.02×   1.00×   1.00×   1.00×    1.00×      1.00–1.02
+  JS loop: by the median round
+  compiled: by the fastest round
+  dot kernel: by the fastest round
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 1
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 1
+  dot kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 1
+
+sum(a * b), 65536 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  JS loop            0.99×   1.00×   1.00×   1.00×    1.00×      0.99–1.00
+  compiled           1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  dot kernel         1.00×   1.00×   1.00×   0.99×    1.00×      0.99–1.00
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in none
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in 1
+  dot kernel: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in none
+
+f32 program, 1 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.00×   1.01×   1.00×   1.00×    1.00×      1.00–1.01
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in none
+
+f32 program, 16 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           0.96×   1.03×   1.06×   1.08×    1.06×      0.96–1.08
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 4
+
+f32 program, 256 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           0.98×   1.01×   1.04×   1.03×    1.03×      0.98–1.04
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 2
+
+f32 program, 4096 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           0.98×   0.98×   1.04×   0.97×    0.98×      0.97–1.04
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in 2
+
+f32 program, 65536 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           1.00×   1.00×   1.02×   1.17×    1.02×      1.00–1.17
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+
+i32 program, 1 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           0.97×   0.99×   0.99×   0.99×    0.99×      0.97–0.99
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 2
+
+i32 program, 16 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           0.97×   1.04×   1.05×   1.06×    1.05×      0.97–1.06
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 4
+
+i32 program, 256 elements: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           0.97×   1.01×   1.01×   1.03×    1.01×      0.97–1.03
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 2
+
+i32 program, 4096 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           0.91×   0.91×   0.91×   0.91×    0.91×      0.91–0.91
+  compiled: head faster, beyond the A/A copy's noise: of 4 processes, its ratio lay below the A/A copy's in 4, and its interval showed a difference in 4
+
+i32 program, 65536 elements: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 1 and below in 3, and its interval showed a difference in none
+
+The groups of section 4, against main. A Gradle daemon of another project took more than a core during this run, and the load average rose from 6.5 to 26: the A/A copies held, but the ratios at 16 elements are less sure than those of section 4, taken on a quieter machine.
+
+Head against base in 4 processes: each variant's ratio of head's time to base's in each, by the statistic that its pair leads with in the first, the median of the 4 ratios, and their range. Processes 1 and 3 loaded base first, and 2 and 4 head first.
+
+x * 1.25 + 2.5, 16 elements, JS loop (control): 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            1.00×   1.00×   1.00×   1.00×    1.00×      1.00–1.00
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in none
+
+x * 1.25 + 2.5, 16 elements, block auto: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.06×   1.06×   1.07×   1.09×    1.07×      1.06–1.09
+  compiled: round by round, head slower, beyond the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 4
+
+x * 1.25 + 2.5, 16 elements, block 65536: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.04×   1.02×   1.02×   1.04×    1.04×      1.02–1.04
+  compiled: round by round, head slower, beyond the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 4
+
+x * 1.25 + 2.5, 1024 elements, block 65536: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.00×   1.01×   1.00×   0.99×    1.00×      0.99–1.01
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in none
+
+x * 1.25 + 2.5, 65536 elements (full-size control), block 65536: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           1.01×   1.01×   1.02×   1.01×    1.01×      1.01–1.02
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 1
+
+x * 1.25 + 2.5, alternating 16 / 65536, block 65536: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           1.02×   0.99×   1.03×   1.01×    1.02×      0.99–1.03
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in none
+
+x * 1.25 + 2.5, 16 to 65536, doubling, block 65536: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           1.01×   1.01×   1.00×   1.00×    1.01×      1.00–1.01
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+
+x * 1.25 + 2.5, 16 to 65536, doubling, block auto: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           1.01×   1.02×   1.02×   1.02×    1.02×      1.01–1.02
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in none
+
+sum(x * y), 16 elements, block 65536: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.03×   1.01×   1.05×   1.01×    1.03×      1.01–1.05
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 1
+
+sum(x * y), 16 elements, block auto: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.00×   1.01×   1.06×   1.01×    1.01×      1.00–1.06
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 1
+
+In build-groups.ts, no call took longer beyond the A/A copy's noise, and the hypot expression at 256 and 4,096 elements and the i32 program at 4,096 took 0.91× to 0.93× as long. In the groups of section 4, x * 1.25 + 2.5 at 16 elements took 1.07× as long with the automatic block and 1.04× with the largest, beyond that noise, where section 4 gave 1.04× and 1.01× for the build with the pad in every program.
+
+The same groups again, against main built again, 126,233 bytes, and head, 126,595. The load average was 3.7 before the run and 4.0 after it. Another session's timing loop took 1 to 1.5 cores in bursts of a few seconds throughout, as in the two minutes sampled before the run, but no Gradle daemon.
+
+First of the 4 processes, the groups at 16 elements:
+
+x * 1.25 + 2.5, 16 elements, block auto / compiled: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                27.5 ns    28.2 ns     2.7%    1.00×                        0 B         0 B
+  head                29.8 ns    30.6 ns     3.1%    1.08×      1.07–1.09         0 B         0 B
+  base A/A            28.1 ns    28.6 ns     4.8%    1.02×      1.01–1.03         0 B         0 B
+
+x * 1.25 + 2.5, 16 elements, block 65536 / compiled: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                25.5 ns    26.2 ns     1.9%    1.00×                        0 B         0 B
+  head                26.9 ns    27.7 ns     1.7%    1.05×      1.05–1.07         0 B         0 B
+  base A/A            26.0 ns    26.5 ns     1.9%    1.02×      1.00–1.02         0 B         0 B
+
+sum(x * y), 16 elements, block 65536 / compiled: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                31.3 ns    32.2 ns     1.7%    1.00×                       16 B         0 B
+  head                31.2 ns    32.1 ns     1.7%    1.00×      0.99–1.01        16 B         0 B
+  base A/A            31.1 ns    32.1 ns     1.4%    0.99×      0.99–1.01        16 B         0 B
+
+sum(x * y), 16 elements, block auto / compiled: 36 rounds, by the fastest round (every call under 1 µs and 1 KiB)
+                      fastest     median   spread    ratio   95% interval        heap     buffers
+  base                31.1 ns    31.9 ns     2.5%    1.00×                       16 B         0 B
+  head                31.6 ns    32.5 ns     2.3%    1.02×      1.01–1.02        16 B         0 B
+  base A/A            30.9 ns    31.6 ns     2.4%    0.99×      0.98–1.00        16 B         0 B
+
+x * 1.25 + 2.5, 16 elements, block auto: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.08×   1.06×   1.08×   1.09×    1.08×      1.06–1.09
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 3
+
+x * 1.25 + 2.5, 16 elements, block 65536: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.05×   1.04×   1.03×   1.04×    1.04×      1.03–1.05
+  compiled: round by round, head slower, beyond the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 4
+
+sum(x * y), 16 elements, block 65536: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.00×   1.01×   1.00×   1.02×    1.01×      1.00–1.02
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in none
+
+sum(x * y), 16 elements, block auto: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.02×   1.00×   1.02×   1.01×    1.02×      1.00–1.02
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 2
+Head against base in 4 processes: each variant's ratio of head's time to base's in each, by the statistic that its pair leads with in the first, the median of the 4 ratios, and their range. Processes 1 and 3 loaded base first, and 2 and 4 head first.
+
+x * 1.25 + 2.5, 16 elements, JS loop (control): 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  JS loop            1.01×   1.00×   1.00×   1.00×    1.00×      1.00–1.01
+  JS loop: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 2 and below in 2, and its interval showed a difference in none
+
+x * 1.25 + 2.5, 16 elements, block auto: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.08×   1.06×   1.08×   1.09×    1.08×      1.06–1.09
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 3
+
+x * 1.25 + 2.5, 16 elements, block 65536: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.05×   1.04×   1.03×   1.04×    1.04×      1.03–1.05
+  compiled: round by round, head slower, beyond the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 4
+
+x * 1.25 + 2.5, 1024 elements, block 65536: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           0.99×   1.00×   1.03×   1.01×    1.01×      0.99–1.03
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 1
+
+x * 1.25 + 2.5, 65536 elements (full-size control), block 65536: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           1.04×   1.01×   1.01×   1.01×    1.01×      1.01–1.04
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 1
+
+x * 1.25 + 2.5, alternating 16 / 65536, block 65536: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           1.06×   1.02×   1.02×   1.00×    1.02×      1.00–1.06
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in 2
+
+x * 1.25 + 2.5, 16 to 65536, doubling, block 65536: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           1.02×   1.01×   1.01×   1.02×    1.02×      1.01–1.02
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in none
+
+x * 1.25 + 2.5, 16 to 65536, doubling, block auto: 4 processes, by the median round
+                         1       2       3       4   median          range
+  compiled           1.02×   1.01×   1.04×   1.01×    1.02×      1.01–1.04
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in none
+
+sum(x * y), 16 elements, block 65536: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.00×   1.01×   1.00×   1.02×    1.01×      1.00–1.02
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 4, and its interval showed a difference in none
+
+sum(x * y), 16 elements, block auto: 4 processes, by the fastest round
+                         1       2       3       4   median          range
+  compiled           1.02×   1.00×   1.02×   1.01×    1.02×      1.00–1.02
+  compiled: within the A/A copy's noise: of 4 processes, its ratio lay above the A/A copy's in 3 and below in 1, and its interval showed a difference in 2
+
+On the quieter machine x * 1.25 + 2.5 at 16 elements took 1.08× as long with the automatic block, 30.6 ns where main's took 28.2 by the median, and 1.04× with the largest. In all 4 processes each ratio lay above the A/A copy's, and the intervals showed a difference in 3 of them with the automatic block and in 4 with the largest, as in the run before. The slowdown is the change's, then, not the load's: about 2 ns a call on a program with two constants at 16 elements. sum(x * y), with an accumulator and a temporary, took 1.00× to 1.02× as long, and the other groups 1.01× to 1.02×, within the noise.
+
+7. What the 2 ns at 16 elements are
+
+Each variant below was built in a checkout of its own, from this change, and timed against main with the groups of section 4, filtered to those of 16 elements, by yarn bench:builds --processes 4. The load average was 3 to 8 over these runs, with another session's timing loop taking 1 to 1.5 cores, so a ratio within 0.02 of another isn't a difference. Each ratio is the median of the 4 processes', by the fastest round.
+
+The assembly that rustc emits after LTO, --emit=asm with the module's names kept, has the same function for main and head but about 30 instructions at the start of the f64 wide run_with: the cut of the block to len.max(1), and the pad and the offset. Most of them lie on one chain of dependencies: the scratch's pointer is loaded, then the offset takes a sub, a shift, an and, a select and a shift, and the add, before the first fill can store. Every other count of an opcode differs by 3 at most.
+
+variant                                          bytes     x*1.25+2.5 auto   x*1.25+2.5 65536   sum auto   sum 65536
+head, section 6                                  126,595   1.08×             1.04×              1.02×      1.01×
+the cut alone, no pad or offset                  126,281   1.03×             1.00×              1.01×      1.03×
+the alignment alone, no cut                      126,547   1.03×             1.03×              1.01×      0.99×
+aligned by type: the cut, and a scratch of       126,528   1.04×             1.02×              1.01×      1.01×
+  16-byte chunks, whose pointer is the base
+the same, against head rather than main                    0.95×             0.98×              0.99×      1.00×
+aligned by type, and a run of 128 elements or    121,576   1.00×             1.07×              1.05×      1.06×
+  fewer takes its stride from len alone
+aligned by type, and the automatic block         123,808   0.96×             1.03×              1.01×      1.01×
+  chosen once, by Program::new
+
+A scratch aligned by its type, whose pointer needs no offset, took half the 2 ns. The rest, with the automatic block, was the cut after the automatic block's division and clamp: chosen once per program, it leaves a run faster than main's. The early return for short runs took the automatic block's time to main's, but changed what LLVM emitted, 5 KB less, and slowed the other groups by 5% to 7%: at 16 elements a call's few nanoseconds move with what the compiler emits, not only with the work.
+
+The last variant against main, with all the groups of section 4, build-groups.ts, and the cold start of section 6. The load average was 8.4 at the start and 4.0 at the end.
+
+group                                                    ratio, median of 4   range
+x * 1.25 + 2.5, 16 elements, block auto                  0.98×                0.96–0.98
+x * 1.25 + 2.5, 16 elements, block 65536                 1.02×                0.99–1.03
+x * 1.25 + 2.5, 1024 elements, block 65536               0.98×                0.98–0.98, beyond the A/A copy's noise
+x * 1.25 + 2.5, 65536 elements, block 65536              1.01×                1.00–1.02
+x * 1.25 + 2.5, alternating 16 / 65536, block 65536      1.03×                1.02–1.03
+x * 1.25 + 2.5, 16 to 65536, doubling, block 65536       1.02×                1.00–1.02
+x * 1.25 + 2.5, 16 to 65536, doubling, block auto        0.92×                0.91–0.93, beyond the A/A copy's noise
+sum(x * y), 16 elements, block 65536                     1.01×                1.00–1.03
+sum(x * y), 16 elements, block auto                      1.03×                1.00–1.03
+
+In build-groups.ts, beyond the A/A copy's noise and faster: a * b + c at 65,536 elements, 0.92×, the hypot expression at 256 and 4,096, 0.92× and 0.93×, and the i32 program at 4,096, 0.92×. The compiled a * b + c at 1 and 16 elements took 0.94× to 1.08× by process, 1.06× by the median, as head's had taken 0.93× to 1.10× in section 6: two modes by process, in both. Every other compiled group took 0.97× to 1.03×, within the noise.
+
+yarn bench:cold-start --runs 40, main and the last variant: first runs in µs, by the median.
+
+                                 main   variant
+first run, f64 a * b + c         307    297
+first run of an f32 program      246    235
+first run of an i32 program      306    288
+first run on 8192 f64, narrow    220    212
+first kernel call: f64 add       139    137
+
+8. The change as it is
+
+The last variant of section 7 kept its scratch in 16-byte chunks. dlmalloc aligns its allocations on wasm32 for 8 bytes, and reallocates in place only at its own alignment: for a larger one it allocates anew, copies and frees. On fresh instances, by first-runs.ts in the scratchpad, 101 instances per build and case, interleaved, a first pass of x * 1.25 + 2.5 over lengths doubling from 16 to 65,536 at block 65,536 then took 254 µs where main's took 177, and the memory of section 1 grew twice in that pass where it had grown once.
+
+So Scratch keeps a Vec<u64>, aligned for 8 bytes, a word longer than the layout, and the first address in it aligned for v128, found when the buffer grows. A run loads that address as it loaded the Vec's pointer, and Program::new chooses the automatic block, as in section 7. The module is 123,155 bytes. The memory of section 1 is again as the padded build's, in every row.
+
+First runs, against main, in µs, the median of 101 fresh instances [interquartile range]:
+
+case                                              main                 change               ratio   A/A
+first run, 16, block 65536                        72.5 [67.8–80.0]     1.0 [1.0–1.3]        0.01×   0.99×
+first run, 16, auto                               2.0 [1.8–2.1]        1.0 [1.0–1.2]        0.53×   1.00×
+first run, 65536, block 65536 (control)           126.3 [118.8–135.0]  119.6 [112.1–126.7]  0.95×   0.97×
+first pass, doubling 16..65536, block 65536       175.7 [168.4–186.0]  173.1 [165.9–184.7]  0.99×   1.01×
+first pass, doubling 16..65536, auto              46.7 [46.3–49.3]     44.8 [44.1–47.6]     0.96×   1.00×
+first pass, alternating 16/65536, block 65536     320.2 [315.2–333.0]  329.3 [320.6–339.8]  1.03×   1.02×
+
+Steady calls, by yarn bench:builds --processes 4, against main: the load average was 2.9 at the start and 2.7 at the end, with another session's timing loop taking 1 to 1.5 cores in bursts. No group of section 4's or build-groups.ts was slower beyond the A/A copy's noise. The median of the 4 processes' ratios, and their range:
+
+group                                                    ratio   range
+x * 1.25 + 2.5, 16 elements, block auto                  0.98×   0.96–1.04
+x * 1.25 + 2.5, 16 elements, block 65536                 1.04×   0.99–1.04
+x * 1.25 + 2.5, 1024 elements, block 65536               0.99×   0.97–0.99
+x * 1.25 + 2.5, 65536 elements, block 65536              1.02×   1.00–1.02
+x * 1.25 + 2.5, alternating 16 / 65536, block 65536      1.02×   1.01–1.03
+x * 1.25 + 2.5, 16 to 65536, doubling, block 65536       1.01×   0.99–1.02
+x * 1.25 + 2.5, 16 to 65536, doubling, block auto        0.92×   0.92–0.93, beyond the A/A copy's noise
+sum(x * y), 16 elements, block 65536                     1.03×   1.01–1.06
+sum(x * y), 16 elements, block auto                      1.01×   0.98–1.05
+
+In build-groups.ts, faster beyond that noise: a * b + c at 65,536 elements, 0.92×, the hypot expression at 256 and 4,096, 0.91× and 0.92×, the f32 program at 4,096, 0.98×, and the i32 program at 1 and 4,096, 0.96× and 0.91×. Every other compiled group took 0.98× to 1.02×. In the first process, x * 1.25 + 2.5 at 16 elements and block 65,536 took 27.3 ns by the median, as main's did; its median ratio of 1.04× is of processes 2 and 4, which loaded the change first.
+
+yarn bench:cold-start --runs 40, main and the change, by the median, in µs:
+
+                                 main   change
+first compile(): f64 a * b + c   752    752
+first run, f64 a * b + c         314    298
+first run of an f32 program      250    235
+first run of an i32 program      308    287
+first run on 8192 f64, narrow    224    219
+first kernel call: f64 add       139    137

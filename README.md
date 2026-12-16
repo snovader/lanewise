@@ -126,12 +126,14 @@ Expressions (`simd.compile(build, { dtype?, inputs?, block? })`):
 - `block` is the number of elements per block, an integer from 0 to 65,536. The
   default, 0, picks one that keeps the scratch blocks within 32 KiB. Other
   values throw a `RangeError`. The VM cuts a block longer than the arrays to
-  their length, and rounds it up to whole wide vectors, so that a run's scratch
-  blocks hold no more than its arrays: with a block of 65,536, a run on 16
-  elements takes 16 per constant and temporary, not 65,536. Results, sums
-  included, don't depend on the block.
+  their length, and rounds it up to whole wide vectors, of 16 `f64` elements or
+  32 `f32` or `i32`, so that a run's scratch blocks take at most a wide vector
+  more than its arrays: with a block of 65,536, a run on 16 `f64` elements takes
+  16 per constant and temporary, not 65,536, and one on 17 takes 32. Results,
+  sums included, don't depend on the block.
 - Scratch blocks are the instance's, one buffer for each element type, which
-  every program's runs share. It grows when a run needs more than any before,
+  every program's runs share. It grows when a run needs more than any before, to
+  twice its size, but no further than the program's blocks at their full size,
   and doesn't shrink, so a short run after a long one allocates nothing.
 
 Single kernels: `add`, `sub`, `mul`, `min`, `max`, `neg`, `abs`, `mulAdd`,

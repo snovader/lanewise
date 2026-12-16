@@ -880,7 +880,7 @@ fn every_type_gives_the_same_results_with_a_capped_block() {
 #[test]
 fn scratch_is_aligned_for_v128_at_every_size() {
     fn check<T: Element>(scratch: &mut Scratch, len: usize) {
-        let p = scratch.reserve::<T>(len);
+        let p = scratch.reserve::<T>(len, || len);
         assert_eq!(p.addr() % 16, 0, "{len} of {}", size_of::<T>());
         assert!(scratch.bytes() >= len * size_of::<T>(), "{len} of {}", size_of::<T>());
     }
@@ -900,4 +900,58 @@ fn an_element_types_size_is_its_elements() {
     assert_eq!(ElementType::F64.size(), size_of::<f64>());
     assert_eq!(ElementType::F32.size(), size_of::<f32>());
     assert_eq!(ElementType::I32.size(), size_of::<i32>());
+}
+
+/// Runs [`scratch_program`] on `f64` over `len` elements with a kept
+/// scratch, checks its results, and gives the scratch's bytes.
+fn run_with_kept_scratch(program: &Program, scratch: &mut Scratch, len: usize, block: usize) -> usize {
+    let a = small_integers(len);
+    let mut out = vec![0.0; len];
+    let mut accs = [f64::NAN];
+    let args = [a.as_ptr().cast_mut(), out.as_mut_ptr()];
+    unsafe { program.run::<f64>(&args, len, block, scratch, &mut accs) }.unwrap();
+    let expected: Vec<f64> = a.iter().map(|x| x * 3.0 - 2.0).collect();
+    assert_eq!(out, expected, "len {len} block {block}");
+    assert_eq!(
+        accs[0],
+        a.iter().map(|x| x * 3.0).sum::<f64>(),
+        "len {len} block {block}"
+    );
+    scratch.bytes()
+}
+
+#[test]
+fn a_longer_run_takes_no_more_scratch_than_the_full_block() {
+    // The review's case: doubled, the scratch of a run on 65,520 elements
+    // grew to twice that for one on 65,536.
+    let program = scratch_program(ElementType::F64);
+    // An automatic block of three f64 blocks within 32 KiB is 1,024
+    for (block, full) in [(MAX_BLOCK, MAX_BLOCK), (0, 1024)] {
+        let mut scratch = Scratch::new();
+        for len in [full - 16, full, full + 3, 5 * full] {
+            let bytes = run_with_kept_scratch(&program, &mut scratch, len, block);
+            assert!(bytes >= scratch_needed::<f64>(len, full), "len {len} block {block}");
+            assert!(bytes <= scratch_needed::<f64>(full, full), "len {len} block {block}");
+        }
+    }
+}
+
+#[test]
+fn scratch_grows_a_few_times_for_lengths_that_rise_step_by_step() {
+    let program = scratch_program(ElementType::F64);
+    let mut scratch = Scratch::new();
+    let mut sizes = Vec::new();
+    for len in (16..=8192).step_by(16) {
+        let bytes = run_with_kept_scratch(&program, &mut scratch, len, MAX_BLOCK);
+        if sizes.last() != Some(&bytes) {
+            sizes.push(bytes);
+        }
+    }
+    // From 520 bytes, doubling to 266,240 for the 196,744 of the longest: 10
+    // sizes, where growing by each step's need took 512
+    assert!(sizes.len() <= 11, "{sizes:?}");
+    assert!(
+        *sizes.last().unwrap() <= 2 * scratch_needed::<f64>(8192, MAX_BLOCK),
+        "{sizes:?}"
+    );
 }

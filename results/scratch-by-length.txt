@@ -1,4 +1,4 @@
-Scratch blocks cut to a run's length: base is main at 4611500, head this change, whose Program::run_with cuts a block longer than the arrays to their length, rounded up to whole wide vectors, and starts the scratch's layout at an address aligned for v128. Both modules were built with yarn build:wasm: base 126,233 bytes, head 126,482 in sections 1 to 5. Section 6 measures 126,595 bytes, which gives a program without accumulators, constants or temporaries no pad, and so no scratch. Section 7 measures variants of it, and section 8 the change as it is, 123,155 bytes, whose Scratch finds its address aligned for v128 when it grows, and whose Program chooses its automatic block once.
+Scratch blocks cut to a run's length: base is main at 4611500, head this change, whose Program::run_with cuts a block longer than the arrays to their length, rounded up to whole wide vectors, and starts the scratch's layout at an address aligned for v128. Both modules were built with yarn build:wasm: base 126,233 bytes, head 126,482 in sections 1 to 5. Section 6 measures 126,595 bytes, which gives a program without accumulators, constants or temporaries no pad, and so no scratch. Section 7 measures variants of it, and section 8 a build of 123,155 bytes, whose Scratch finds its address aligned for v128 when it grows, and whose Program chooses its automatic block once. Section 9 measures the change as it is, 123,472 bytes, whose Scratch doubles no further than the program's blocks at their full size.
 
 Node v26.15.0, V8 14.6.202.34-node.58, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register. Each checkout ran from a directory of its own, base from a worktree of main.
 
@@ -802,3 +802,70 @@ first run of an f32 program      250    235
 first run of an i32 program      308    287
 first run on 8192 f64, narrow    224    219
 first kernel call: f64 add       139    137
+
+
+9. Growth bounded by the program's blocks at their full size
+
+Section 8's Scratch grew by Vec::resize, which doubles the capacity when it's too small. With blocks cut to a run's length, a run a wide vector longer than the last could double it: x * 1.25 + 2.5 at block 65,536, in place, on two f64 arrays of 65,520 and 65,536 elements allocated first, on a fresh instance, by review-case.ts in the scratchpad. The memory's pages before the runs, after the run on 65,520, and after the one on 65,536:
+
+build                                         before   65,520   65,536   view detached
+main                                          37       55       55       no
+section 8, doubled                            37       55       87       yes
+growing by each run's need (reserve_exact)    37       55       55       no
+the change: doubled, up to the full blocks    37       55       55       no
+
+The change grows the scratch to twice its capacity, with reserve_exact, so that lengths that rise step by step reallocate it a few times, but no further than the program's blocks at their full size, which main took on a program's first run. A native test of the scratch's bytes over lengths rising by 16 to 8,192 finds 10 sizes, where growing by each run's need took 512.
+
+First passes over rising lengths, by growth.ts in the scratchpad: on fresh instances of each build, interleaved, the order rotating, each step allocates an f64 array, runs x * 1.25 + 2.5 on it in place, checks it, and frees it. The median of 15 instances, in ms, and the memory's pages after the pass, with the load average at 2.5 to 2.7:
+
+pass                                       main          A/A           section 8     each need     change
+rising by 16 to 65,536, block 65,536       146.5 (42)    146.3 (42)    126.9 (55)    127.0 (55)    127.0 (55)
+rising by 16 to 65,536, block auto         106.8 (37)    106.2 (37)    107.6 (37)    108.5 (37)    109.0 (37)
+rising by 1 to 4,096, block 65,536         7.29 (42)     7.28 (42)     7.61 (25)     7.25 (25)     7.22 (25)
+doubling 16 to 65,536, block 65,536        0.26 (42)     0.25 (42)     0.32 (55)     0.32 (55)     0.31 (55)
+
+Each build that cuts its blocks ends the passes at block 65,536 at 55 pages where main ends at 42, or at 25 where main's first run took 42. The memory grows by half its size, so its pages go 25, 37, 55: main's 1 MiB of scratch, allocated on its first run, before the pass's arrays, fits in a grow to 42, and a scratch that grows between the arrays leaves the pass's highest use past 42 pages, by less than a grow.
+
+The pass with the automatic block took 2% longer than main's, and the A/A copy 0.5% less. With 25 instances, and the pass's time split, in ms:
+
+build            allocations   fills    runs    runs on <1K   1K–8K   8K–32K   32K+
+main             11.73         41.03    52.32   0.02          0.70    13.85    37.68
+main, A/A        11.70         41.04    52.29   0.02          0.70    13.78    37.73
+the change       11.37         40.76    54.49   0.02          0.64    14.78    39.09
+
+The 2 ms are in the runs on 8K elements and more, whose blocks are main's, 1,024 elements: there the scratch's place took the time, rather than the work. A build whose scratch was freed before it grew, rather than reallocated, took 56.71 ms in the same process, and 56.94 in another, where the same build with the scratch 2 KiB further into its buffer took 54.94. Allocating the scratch's 16 KiB on the first run, as main does, took 56.44, against that build's 56.32. With block 65,536, where main's scratch is 1 MiB, the runs of that pass took 97.55 ms in main and 78.46 in that build, by the same split. The freeing build took the doubling pass to main's time, 0.28 ms against main's 0.29 and 0.34 copied, over 41 instances: a copy saved once, against 2 ms over a pass of 4,096 runs, so the change reallocates.
+
+The change against main, with the groups of section 4 and build-groups.ts, by yarn bench:builds --processes 4, the load average 2.7 to 3.2. No group was slower beyond the A/A copy's noise. The median of the 4 processes' ratios:
+
+group                                                    ratio   range
+x * 1.25 + 2.5, 16 elements, block auto                  1.01×   0.96–1.03
+x * 1.25 + 2.5, 16 elements, block 65536                 1.02×   1.01–1.02
+x * 1.25 + 2.5, 1024 elements, block 65536               0.98×   0.97–0.98, beyond the A/A copy's noise
+x * 1.25 + 2.5, 65536 elements, block 65536              1.01×   1.00–1.01
+x * 1.25 + 2.5, alternating 16 / 65536, block 65536      1.01×   1.00–1.02
+x * 1.25 + 2.5, 16 to 65536, doubling, block 65536       1.00×   1.00–1.02
+x * 1.25 + 2.5, 16 to 65536, doubling, block auto        0.93×   0.92–0.93, beyond the A/A copy's noise
+sum(x * y), 16 elements, block 65536                     1.06×   1.00–1.07
+sum(x * y), 16 elements, block auto                      1.02×   1.00–1.05
+
+In build-groups.ts, faster beyond that noise: compiled a * b + c at 65,536 elements, 0.93×, the hypot expression at 1, 16, 256 and 4,096, 0.97×, 0.95×, 0.91× and 0.93×, the f32 program at 1 and 4,096, 0.97×, and the i32 program at 1 and 4,096, 0.96× and 0.91×. Every other compiled group took 0.96× to 1.00×.
+
+First runs, by first-runs.ts, 101 fresh instances per build and case, interleaved, the median:
+
+case                                              main       change     ratio   A/A
+first run, 16, block 65536                        71.9 µs    1.0 µs     0.01×   1.01×
+first run, 16, auto                               1.8 µs     0.9 µs     0.50×   1.00×
+first run, 65536, block 65536 (control)           124.7 µs   116.9 µs   0.94×   0.97×
+first pass, doubling 16..65536, block 65536       174.5 µs   170.0 µs   0.97×   1.00×
+first pass, doubling 16..65536, auto              45.8 µs    44.9 µs    0.98×   1.00×
+first pass, alternating 16/65536, block 65536     319.9 µs   321.5 µs   1.00×   0.99×
+
+The memory of section 1 is as the padded build's, in every row. yarn bench:cold-start --runs 40, by the median, in µs:
+
+                                 main   change
+first compile(): f64 a * b + c   740    750
+first run, f64 a * b + c         308    298
+first run of an f32 program      243    237
+first run of an i32 program      306    286
+first run on 8192 f64, narrow    220    217
+first kernel call: f64 add       138    139

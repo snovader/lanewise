@@ -55,6 +55,23 @@ describe('linear memory', () => {
         }
     });
 
+    it('does not grow for a run slightly longer than the last, with the largest block', async () => {
+        // Doubled, the scratch of 65,520 elements took 2 MiB more for 65,536
+        const simd = await Lanewise.load();
+        using shorter = simd.f64(2 ** 16 - 16).fill(2);
+        using longer = simd.f64(2 ** 16).fill(2);
+        using program = simd.compile(x => x.mul(1.25).add(2.5), { block: 2 ** 16 });
+
+        program.run(shorter, shorter);
+        const view = longer.view();
+        const before = memoryPages(simd);
+        program.run(longer, longer);
+
+        expect(memoryPages(simd)).toBe(before);
+        expect(view.buffer.byteLength).not.toBe(0);
+        expect(longer.view()[2 ** 16 - 1]).toBe(5);
+    });
+
     it('grows in few steps as arrays accumulate, each by half the memory at most', async () => {
         const simd = await Lanewise.load();
         const sizes = [memoryPages(simd)];

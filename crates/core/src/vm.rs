@@ -115,6 +115,13 @@ enum Insn {
 /// any element type. Keep one between calls of [`Program::run`]: it grows
 /// when a run needs more than any before it, and never shrinks.
 ///
+/// It grows to twice what it held, so that runs on lengths that rise step by
+/// step reallocate it a few times rather than at each step, but no further
+/// than the program's blocks at their full size, which a run of it took
+/// before blocks were cut to a run's length. Doubled without that bound, a
+/// run on 65,536 elements after one on 65,520 took 2 MiB more, by
+/// `results/scratch-by-length.txt`.
+///
 /// dlmalloc aligns its allocations on wasm32 for 8 bytes. Growing step by
 /// step had left a `Vec<f64>` at 8 bytes past a v128, and a reduction on one
 /// element then took 70 ns where it took 31 ns. Aligning it by an offset on
@@ -144,35 +151,46 @@ impl Scratch {
         }
     }
 
-    /// The bytes it holds.
+    /// The bytes it has allocated.
     pub fn bytes(&self) -> usize {
-        self.buffer.len() * size_of::<u64>()
+        self.buffer.capacity() * size_of::<u64>()
     }
 
-    /// Room for `len` elements of `T`, at an address aligned for v128. A
-    /// scratch asked for none allocates nothing, and gives a dangling pointer.
-    pub(crate) fn reserve<T: Element>(&mut self, len: usize) -> *mut T {
+    /// Room for `len` elements of `T`, at an address aligned for v128, where
+    /// `most()` is the most elements that the program could ask for: the
+    /// bound of its growth. A scratch asked for none allocates nothing, and
+    /// gives a dangling pointer.
+    pub(crate) fn reserve<T: Element>(&mut self, len: usize, most: impl FnOnce() -> usize) -> *mut T {
         const { assert!(align_of::<T>() <= SCRATCH_ALIGN) };
         let bytes = len * size_of::<T>();
         if self.room < bytes {
-            self.grow(bytes);
+            self.grow(bytes, most() * size_of::<T>());
         }
         // The buffer's words take any element's bits.
         self.base.cast()
     }
 
     #[cold]
-    fn grow(&mut self, bytes: usize) {
+    fn grow(&mut self, bytes: usize, most: usize) {
         // The buffer is aligned for 8 bytes, so its first address aligned for
         // v128 is 0 or 8 bytes in, and a word more leaves `bytes` after it.
-        self.buffer.resize(bytes.div_ceil(size_of::<u64>()) + 1, 0);
+        let words = |bytes: usize| bytes.div_ceil(size_of::<u64>()) + 1;
+        let needed = words(bytes);
+        let capacity = self.buffer.capacity();
+        if needed > capacity {
+            let target = needed.max((2 * capacity).min(words(most)));
+            self.buffer.reserve_exact(target - self.buffer.len());
+        }
+        self.buffer.resize(needed, 0);
         let start = self.buffer.as_mut_ptr().cast::<u8>();
         let offset = start.addr().wrapping_neg() % SCRATCH_ALIGN;
-        // SAFETY: offset is 0 or 8, below the buffer's bytes, which are at
+        // SAFETY: offset is 0 or 8, below the buffer's length, which is at
         // least bytes + 8. Only `grow` moves the buffer, and it sets `base`
         // again.
         self.base = unsafe { start.add(offset) };
-        self.room = self.bytes() - offset;
+        // Only the length, which `resize` zeroed: a run within the capacity
+        // beyond it grows the length without moving the buffer.
+        self.room = needed * size_of::<u64>() - offset;
     }
 }
 
@@ -333,7 +351,8 @@ impl Program {
         family: impl Fn(&Insn, &Registers<T>, usize),
     ) {
         let blocks = self.consts.len() + self.n_temps;
-        let block = block_stride::<T>(block, self.auto_block, len);
+        let requested = block;
+        let block = block_stride::<T>(requested, self.auto_block, len);
 
         // Scratch layout: accumulators, then constant blocks, then
         // temporaries, each block `block` elements from the last.
@@ -345,7 +364,9 @@ impl Program {
         // lays out nothing, and allocates nothing: its first run would
         // otherwise cost V8 a compilation of the growth, by
         // `results/scratch-by-length.txt`.
-        let base = scratch.reserve::<T>(layout);
+        let base = scratch.reserve::<T>(layout, || {
+            acc_len + blocks * block_stride::<T>(requested, self.auto_block, usize::MAX)
+        });
 
         // Only the program's registers are set: zeroing all MAX_REGS cost
         // about 3 ns a call, as much as a kernel's loop on a short array.

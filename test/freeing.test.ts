@@ -269,6 +269,23 @@ describe('freeing arrays', () => {
         expect(next).toHaveLength(length);
     });
 
+    it("frees a copy at once when a view's length property says fewer elements than it has, after the memory grew", async () => {
+        const instance = await Lanewise.load();
+        const length = MiB;
+        using array = instance.f64(length + 2);
+        const source = array.view().subarray(1, length + 1);
+        Object.defineProperty(source, 'length', { value: length - 1 });
+        const before = source.buffer.byteLength;
+
+        expect(() => instance.from(source)).toThrow(RangeError);
+        const after = memoryBytes(instance);
+        using next = instance.f64(length - 1);
+
+        expect(after).toBeGreaterThan(before);
+        expect(memoryBytes(instance)).toBe(after);
+        expect(next).toHaveLength(length - 1);
+    });
+
     // Freed arrays that stay reachable must not keep their cohorts, and the
     // 2 MiB of arrays forgotten beside them in each round, from being freed
     it('frees arrays forgotten beside kept ones once those are freed', async () => {

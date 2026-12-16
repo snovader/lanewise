@@ -150,8 +150,8 @@ export class Heap {
     /**
      * `values` over the current memory, if they're a typed array of `memory`,
      * and a grow has detached `memory` since: a typed array of the same kind,
-     * at the `byteOffset` that `byteOffsetOf()` read before the grow, and of
-     * the `length` that the caller read then. Null for any other values.
+     * at the `byteOffset` and of the `length` that `byteOffsetOf()` and
+     * `typedLengthOf()` read before the grow. Null for any other values.
      */
     reattach(
         values: ArrayLike<number>,
@@ -201,6 +201,16 @@ export function byteOffsetOf(values: unknown): number {
     return kindOf.call(values) == null ? 0 : byteOffsetGetter.call(values);
 }
 
+/**
+ * A typed array's own length, which a grow of its memory sets to 0, or 0 for
+ * any other value. Read as `byteOffsetOf()` reads the offset: `set()` copies
+ * this length, not what a `length` property of a subclass or the instance
+ * says.
+ */
+export function typedLengthOf(values: unknown): number {
+    return kindOf.call(values) == null ? 0 : lengthGetter.call(values);
+}
+
 function cannotAllocate(bytes: number): never {
     throw new RangeError(`cannot allocate ${bytes} bytes in WASM memory`);
 }
@@ -208,8 +218,8 @@ function cannotAllocate(bytes: number): never {
 /**
  * The accessors of `%TypedArray%.prototype`, which read a typed array's
  * internal slots, as neither a subclass nor a proxy can change them. A
- * detached typed array keeps its kind and its buffer, but its offset reads
- * as 0.
+ * detached typed array keeps its kind and its buffer, but its offset and
+ * length read as 0.
  */
 const TYPED_ARRAY_PROTOTYPE = Object.getPrototypeOf(
     Int8Array.prototype
@@ -220,6 +230,7 @@ const kindOf = accessor(Symbol.toStringTag) as (
 ) => string | undefined;
 const bufferOf = accessor('buffer') as (this: unknown) => ArrayBufferLike;
 const byteOffsetGetter = accessor('byteOffset') as (this: unknown) => number;
+const lengthGetter = accessor('length') as (this: unknown) => number;
 
 function accessor(key: PropertyKey): (this: unknown) => unknown {
     const descriptor = Object.getOwnPropertyDescriptor(

@@ -81,9 +81,10 @@ Arrays (`SimdArray<'f64' | 'f32' | 'i32'>`):
   allocates an array does, leaves the elements beyond what was copied
   unspecified. A view of the instance's own memory, such as another array's
   `view()` or a subarray of one, is copied whole, though allocating the copy may
-  grow the memory. A subclass's own `byteOffset` getter isn't called for this.
-  If copying throws, as an element's getter may, `from` frees the new array at
-  once and throws the error.
+  grow the memory. It's copied as `set()` copies it without a grow, by its own
+  offset and length: a `byteOffset` or `length` property of a subclass or the
+  instance isn't read for this. If copying throws, as an element's getter may,
+  `from` frees the new array at once and throws the error.
 - A length that isn't a non-negative integer throws a `RangeError`, as does an
   array that linear memory can't hold. A wasm32 memory holds at most 4 GiB.
 - An allocation that needs more memory grows it by half its size, up to 64 MiB,

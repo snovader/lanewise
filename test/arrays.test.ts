@@ -188,6 +188,39 @@ describe('copies of views of linear memory', () => {
         expectSameElements(copy.view(), reference);
     });
 
+    for (const grow of [true, false]) {
+        const when = grow ? 'after a grow' : 'without one';
+
+        it(`copies a view's own elements ${when}, though its length property says one more`, async () => {
+            const instance = await Lanewise.load();
+            const length = grow ? MiB : 16;
+            using array = instance.f64(length + 2);
+            array.view().set(SPECIAL);
+            const source = array.view().subarray(1, length + 1);
+            const reference = source.slice();
+            Object.defineProperty(source, 'length', { value: length + 1 });
+            const bytesBefore = source.buffer.byteLength;
+
+            using copy = instance.from(source);
+
+            expect(array.view().buffer.byteLength > bytesBefore).toBe(grow);
+            expect(copy).toHaveLength(length + 1);
+            expectSameElements(copy.view().subarray(0, length), reference);
+        });
+
+        it(`throws a RangeError ${when} for a view whose length property says one fewer`, async () => {
+            const instance = await Lanewise.load();
+            const length = grow ? MiB : 16;
+            using array = instance.f64(length + 2);
+            const source = array.view().subarray(1, length + 1);
+            Object.defineProperty(source, 'length', { value: length - 1 });
+            const bytesBefore = source.buffer.byteLength;
+
+            expect(() => instance.from(source)).toThrow(RangeError);
+            expect(array.view().buffer.byteLength > bytesBefore).toBe(grow);
+        });
+    }
+
     it('copies empty inputs, of linear memory and of JS', () => {
         using array = simd.f64(4);
         using own = simd.from(array.view().subarray(2, 2), 'i32');

@@ -20,6 +20,7 @@
 
 use core::mem::MaybeUninit;
 use core::ptr;
+use std::alloc::{self, handle_alloc_error};
 
 use crate::kernels::{accumulate1, accumulate2, fill, map1};
 use crate::ops::{
@@ -115,11 +116,17 @@ enum Insn {
 /// any element type. Keep one between calls of [`Program::run`]: it grows
 /// when a run needs more than any before it, and never shrinks.
 ///
-/// It grows to twice what it held, so that runs on lengths that rise step by
-/// step reallocate it a few times rather than at each step, but no further
-/// than the program's blocks at their full size, which a run of it took
-/// before blocks were cut to a run's length. Doubled without that bound, a
-/// run on 65,536 elements after one on 65,520 took 2 MiB more, by
+/// A run whose blocks it doesn't hold takes smaller ones that it does, of
+/// half the run's block at least, rather than grow it. Grown, it's
+/// reallocated, and when an array lay after it, elsewhere: a run on 65,536
+/// elements after one on 65,520 then took the memory from 55 pages to 82,
+/// and trapped under a limit of 64, where main took 55. Otherwise it grows
+/// to twice what it held, so that runs on lengths that rise step by step
+/// reallocate it a few times rather than at each step, but no further than
+/// the program's blocks at their full size, which a run of it took before
+/// blocks were cut to a run's length: doubled without that bound, the same
+/// two runs took 2 MiB more. And if it can't grow, a run takes the blocks
+/// that it holds, of a wide vector at least. By
 /// `results/scratch-by-length.txt`.
 ///
 /// dlmalloc aligns its allocations on wasm32 for 8 bytes. Growing step by
@@ -138,7 +145,8 @@ pub struct Scratch {
     /// The first address in `buffer` aligned for v128, or a dangling one,
     /// aligned too, while `buffer` is empty.
     base: *mut u8,
-    /// The bytes from `base` to the end of `buffer`.
+    /// The bytes from `base` to the end of `buffer`'s length, which are
+    /// zeroed, where its capacity may hold more.
     room: usize,
 }
 
@@ -156,41 +164,105 @@ impl Scratch {
         self.buffer.capacity() * size_of::<u64>()
     }
 
-    /// Room for `len` elements of `T`, at an address aligned for v128, where
-    /// `most()` is the most elements that the program could ask for: the
-    /// bound of its growth. A scratch asked for none allocates nothing, and
-    /// gives a dangling pointer.
-    pub(crate) fn reserve<T: Element>(&mut self, len: usize, most: impl FnOnce() -> usize) -> *mut T {
+    /// Whether the room set up so far holds `bytes` from the base.
+    #[inline]
+    pub(crate) fn holds(&self, bytes: usize) -> bool {
+        bytes <= self.room
+    }
+
+    /// The first address aligned for v128, of the room that
+    /// [`Scratch::make_room`] set up, or a dangling one while there's none.
+    #[inline]
+    pub(crate) fn base<T: Element>(&self) -> *mut T {
         const { assert!(align_of::<T>() <= SCRATCH_ALIGN) };
-        let bytes = len * size_of::<T>();
-        if self.room < bytes {
-            self.grow(bytes, most() * size_of::<T>());
-        }
         // The buffer's words take any element's bits.
         self.base.cast()
     }
 
-    #[cold]
-    fn grow(&mut self, bytes: usize, most: usize) {
+    /// Sets up room for a run's `acc_len` elements of accumulators and then
+    /// `blocks` blocks of `block` elements of `T`, a multiple of the wide
+    /// vector's lanes, or of smaller blocks that the scratch holds: gives the
+    /// block that it set up. That's a multiple of the lanes too, and of half
+    /// `block` at least, or, where the memory can't grow, of one wide vector
+    /// at least. `most()` is the most elements that the program could ask
+    /// for: the bound of its growth.
+    pub(crate) fn make_room<T: Element>(
+        &mut self,
+        acc_len: usize,
+        blocks: usize,
+        block: usize,
+        most: impl FnOnce() -> usize,
+    ) -> usize {
+        let lanes = <T::Wide as Vector<T>>::LANES;
+        let size = size_of::<T>();
+        let wanted = acc_len + blocks * block;
+        // The largest block of whole wide vectors that the allocated buffer
+        // holds after the accumulators, or any for a run without blocks
+        let held = (self.capacity_from_base() / size)
+            .checked_sub(acc_len)
+            .map(|rest| {
+                rest.checked_div(blocks)
+                    .map_or(block, |each| each.min(block) / lanes * lanes)
+            })
+            .filter(|&held| held >= lanes);
+
+        let taken = match held {
+            Some(held) if 2 * held >= block => held,
+            _ if self.grow(wanted * size, most() * size) => block,
+            Some(held) => held,
+            None => handle_alloc_error(alloc::Layout::array::<T>(wanted).unwrap_or(alloc::Layout::new::<T>())),
+        };
+        self.extend_room((acc_len + blocks * taken) * size);
+        taken
+    }
+
+    /// The bytes from `base` to the end of the allocated buffer.
+    fn capacity_from_base(&self) -> usize {
+        if self.buffer.capacity() == 0 {
+            return 0;
+        }
+        let offset = self.base.addr() - self.buffer.as_ptr().addr();
+        self.buffer.capacity() * size_of::<u64>() - offset
+    }
+
+    /// Reallocates the buffer for `bytes` from its first address aligned for
+    /// v128, to twice its capacity, but no more than `most` bytes; or, if that
+    /// fails, to `bytes`. Gives whether it could.
+    fn grow(&mut self, bytes: usize, most: usize) -> bool {
         // The buffer is aligned for 8 bytes, so its first address aligned for
         // v128 is 0 or 8 bytes in, and a word more leaves `bytes` after it.
         let words = |bytes: usize| bytes.div_ceil(size_of::<u64>()) + 1;
         let needed = words(bytes);
         let capacity = self.buffer.capacity();
-        if needed > capacity {
-            let target = needed.max((2 * capacity).min(words(most)));
-            self.buffer.reserve_exact(target - self.buffer.len());
+        if needed <= capacity {
+            return true;
         }
-        self.buffer.resize(needed, 0);
+        let target = needed.max((2 * capacity).min(words(most)));
+        let len = self.buffer.len();
+        if self.buffer.try_reserve_exact(target - len).is_err() && self.buffer.try_reserve_exact(needed - len).is_err()
+        {
+            return false;
+        }
+
         let start = self.buffer.as_mut_ptr().cast::<u8>();
         let offset = start.addr().wrapping_neg() % SCRATCH_ALIGN;
-        // SAFETY: offset is 0 or 8, below the buffer's length, which is at
+        // SAFETY: offset is 0 or 8, below the buffer's capacity, which is at
         // least bytes + 8. Only `grow` moves the buffer, and it sets `base`
         // again.
         self.base = unsafe { start.add(offset) };
-        // Only the length, which `resize` zeroed: a run within the capacity
-        // beyond it grows the length without moving the buffer.
-        self.room = needed * size_of::<u64>() - offset;
+        self.room = (len * size_of::<u64>()).saturating_sub(offset);
+        true
+    }
+
+    /// Zeroes the buffer, within its capacity, for `bytes` from `base`.
+    fn extend_room(&mut self, bytes: usize) {
+        if self.room < bytes {
+            let offset = self.base.addr() - self.buffer.as_ptr().addr();
+            let len = (offset + bytes).div_ceil(size_of::<u64>());
+            debug_assert!(len <= self.buffer.capacity());
+            self.buffer.resize(len, 0);
+            self.room = len * size_of::<u64>() - offset;
+        }
     }
 }
 
@@ -357,24 +429,25 @@ impl Program {
         // Scratch layout: accumulators, then constant blocks, then
         // temporaries, each block `block` elements from the last.
         let acc_len = self.n_accs * <T::Wide as Vector<T>>::LANES;
-        let layout = acc_len + blocks * block;
         // Grown and never shrunk, so that a short run after a long one keeps
         // the buffer, and a call allocates only when it needs more. A program
         // without accumulators, constants or temporaries, such as `a * b + c`,
         // lays out nothing, and allocates nothing: its first run would
         // otherwise cost V8 a compilation of the growth, by
         // `results/scratch-by-length.txt`.
-        let base = scratch.reserve::<T>(layout, || {
-            acc_len + blocks * block_stride::<T>(requested, self.auto_block, usize::MAX)
-        });
+        if !scratch.holds((acc_len + blocks * block) * size_of::<T>()) {
+            // SAFETY: as this call's, the caller's guarantees.
+            return unsafe { self.run_with_room::<T, V>(args, len, requested, scratch, accs_out, family) };
+        }
+        let base = scratch.base::<T>();
 
         // Only the program's registers are set: zeroing all MAX_REGS cost
         // about 3 ns a call, as much as a kernel's loop on a short array.
         let mut regs = Registers::new();
         // Every block of the loop below has `block.min(len)` elements at most.
         let first_fill = block.min(len);
-        // SAFETY: from `base`, the scratch buffer holds at least `layout`
-        // elements: acc_len, and then `block` per constant and temporary, so
+        // SAFETY: from `base`, the scratch buffer holds acc_len elements, and
+        // then `block` per constant and temporary, as holds() checked, so
         // each block's pointer, at acc_len + k * block for k < blocks, starts
         // `block` elements or more before the buffer's end, and each fill
         // writes at most `block`. new() checked that the arguments,
@@ -418,6 +491,42 @@ impl Program {
             let acc = unsafe { T::Wide::load(base.add(k * <T::Wide as Vector<T>>::LANES)) };
             *out = acc.reduce_sum().to_f64();
         }
+    }
+
+    /// [`Program::run_with`] for a run whose blocks the scratch hasn't set up
+    /// room for: sets it up, and runs on the block that it holds. A block
+    /// given back to `run_with` and run on there was unknown to the compiler
+    /// as a multiple of the lanes, and a run of three blocks on 65,536 `i32`
+    /// elements took 1.20× as long, by `results/scratch-by-length.txt`. Run
+    /// again, its call finds room for the block, and keeps what the compiler
+    /// knows of it.
+    ///
+    /// # Safety
+    ///
+    /// As [`Program::run_with`]'s.
+    #[cold]
+    #[inline(never)]
+    unsafe fn run_with_room<T: Element, V: Vector<T>>(
+        &self,
+        args: &[*mut T],
+        len: usize,
+        requested: usize,
+        scratch: &mut Scratch,
+        accs_out: &mut [f64],
+        family: impl Fn(&Insn, &Registers<T>, usize),
+    ) {
+        let blocks = self.consts.len() + self.n_temps;
+        let block = block_stride::<T>(requested, self.auto_block, len);
+        let acc_len = self.n_accs * <T::Wide as Vector<T>>::LANES;
+        let taken = scratch.make_room::<T>(acc_len, blocks, block, || {
+            acc_len + blocks * block_stride::<T>(requested, self.auto_block, usize::MAX)
+        });
+        // Smaller blocks, whole wide vectors still, so that sums are as they
+        // were. block_stride() takes `taken` as it is: it's no more than the
+        // run's length rounded up to whole wide vectors.
+        let block = if taken < block { taken } else { requested };
+        // SAFETY: the caller's guarantees.
+        unsafe { self.run_with::<T, V>(args, len, block, scratch, accs_out, family) }
     }
 }
 

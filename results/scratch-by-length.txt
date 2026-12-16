@@ -1,4 +1,4 @@
-Scratch blocks cut to a run's length: base is main at 4611500, head this change, whose Program::run_with cuts a block longer than the arrays to their length, rounded up to whole wide vectors, and starts the scratch's layout at an address aligned for v128. Both modules were built with yarn build:wasm: base 126,233 bytes, head 126,482 in sections 1 to 5. Section 6 measures 126,595 bytes, which gives a program without accumulators, constants or temporaries no pad, and so no scratch. Section 7 measures variants of it, and section 8 a build of 123,155 bytes, whose Scratch finds its address aligned for v128 when it grows, and whose Program chooses its automatic block once. Section 9 measures the change as it is, 123,472 bytes, whose Scratch doubles no further than the program's blocks at their full size.
+Scratch blocks cut to a run's length: base is main at 4611500, head this change, whose Program::run_with cuts a block longer than the arrays to their length, rounded up to whole wide vectors, and starts the scratch's layout at an address aligned for v128. Both modules were built with yarn build:wasm: base 126,233 bytes, head 126,482 in sections 1 to 5. Section 6 measures 126,595 bytes, which gives a program without accumulators, constants or temporaries no pad, and so no scratch. Section 7 measures variants of it, and section 8 a build of 123,155 bytes, whose Scratch finds its address aligned for v128 when it grows, and whose Program chooses its automatic block once. Section 9 measures a build of 123,472 bytes, whose Scratch doubles no further than the program's blocks at their full size. Section 10 measures the change as it is, 127,871 bytes, whose run takes smaller blocks that the scratch holds rather than grow it.
 
 Node v26.15.0, V8 14.6.202.34-node.58, darwin arm64, Apple M2 Pro, with --no-strip-types --import @snovader/node-hooks/register. Each checkout ran from a directory of its own, base from a worktree of main.
 
@@ -869,3 +869,74 @@ first run of an f32 program      243    237
 first run of an i32 program      306    286
 first run on 8192 f64, narrow    220    217
 first kernel call: f64 add       138    139
+
+10. Blocks that the scratch holds, rather than a moved scratch
+
+Section 9's scratch grew in place only while nothing lay after it. x * 1.25 + 2.5 at block 65,536, in place, on f64 arrays of 65,520 and then 65,536 elements, on a fresh instance, by review-orders.ts in the scratchpad, with the second array allocated before the first run, after it, or after freeing the first array. The memory's pages after the second run, and under V8's --wasm-max-mem-pages=64:
+
+order                        main   section 9   section 9, limit 64          the change   the change, limit 64
+both arrays first            55     55          55                           55           55
+second after the first run   55     82          RuntimeError: unreachable    55           55
+first freed, then second     55     82          RuntimeError: unreachable    55           55
+
+Grown beside the second array, section 9's scratch was reallocated elsewhere, and held both copies while dlmalloc copied it. The change's run takes the largest blocks of whole wide vectors that the scratch's buffer holds, if they're half its block or more, rather than grow it: here 65,520 elements in place of 65,536, in two blocks. Otherwise the scratch grows as in section 9, and if the memory can't grow, the run takes the blocks that it holds, of a wide vector at least. Blocks of whole wide vectors keep sums as they were, which a native test checks on held blocks against a fresh scratch, and which fails with a block a lane short.
+
+The first build returned the block that it took from Scratch::reserve to Program::run_with, which ran on it. The compiler no longer knew the block as a multiple of the lanes, and in build-groups.ts against section 9's build, with --filter 65536, the three-block programs took longer: the i32 program 1.20×, the f32 program 1.05×, the hypot expression 1.05×. Restating it with hint::assert_unchecked took them to 1.00× to 1.02×, where restating that the block was nonzero, or no larger than 65,536, added nothing but 2.5 KB of module. The short calls stayed slower: x * 1.25 + 2.5 on 16 elements took 1.07× section 9's time at block 65,536, and the i32 and f32 programs on 1 element 1.04× and 1.05×. A build that took smaller blocks only when the memory couldn't grow took 1.08× too, so the policy and the scratch's place weren't the cause: the call's path was. Program::run_with called itself with the block that it was given back, which kept the hint out but not the time. The change's run_with checks the room and, if it falls short, calls run_with_room, cold and not inlined, which makes the room and calls run_with again, whose check then passes. The path of a call with room is section 9's: a compare and the base's load.
+
+The change against section 9's build, with build-groups.ts and the groups of section 4, by yarn bench:builds --processes 4, the load average 2.1 to 2.9. Of build-groups.ts, the i32 program on 1 element was slower beyond the A/A copy's noise, 1.05× (1.04–1.05), and every other compiled group took 0.99× to 1.07× by the median of the processes' ratios, within that noise. Of section 4's groups:
+
+group                                                    ratio   range
+x * 1.25 + 2.5, 16 elements, block auto                  1.07×   1.06–1.09, beyond the A/A copy's noise
+x * 1.25 + 2.5, 16 elements, block 65536                 1.06×   1.04–1.08, beyond the A/A copy's noise
+x * 1.25 + 2.5, 1024 elements, block 65536               1.00×   1.00–1.00
+x * 1.25 + 2.5, 65536 elements, block 65536              1.00×   1.00–1.00
+x * 1.25 + 2.5, alternating 16 / 65536, block 65536      1.00×   0.99–1.02
+x * 1.25 + 2.5, 16 to 65536, doubling, block 65536       1.01×   0.99–1.01
+x * 1.25 + 2.5, 16 to 65536, doubling, block auto        1.00×   1.00–1.00
+sum(x * y), 16 elements, block 65536                     0.99×   0.98–1.00
+sum(x * y), 16 elements, block auto                      0.98×   0.98–1.00
+
+The short call of x * 1.25 + 2.5 took 1.04× to 1.08× section 9's time in every build of this section, whatever the call's path, and the policy's variant as much: what it is wasn't found. Against main, below, it was within the A/A copy's noise.
+
+The change against main, in the same session, by its build of 127,660 bytes, whose run_with_room took the block as an argument where the change's computes it again, as are the first runs, passes and first calls below. No group was slower beyond the A/A copy's noise. Section 4's groups:
+
+group                                                    ratio   range
+x * 1.25 + 2.5, 16 elements, block auto                  1.02×   1.00–1.03
+x * 1.25 + 2.5, 16 elements, block 65536                 1.07×   1.00–1.12
+x * 1.25 + 2.5, 1024 elements, block 65536               0.97×   0.97–0.99, beyond the A/A copy's noise
+x * 1.25 + 2.5, 65536 elements, block 65536              1.01×   1.00–1.03
+x * 1.25 + 2.5, alternating 16 / 65536, block 65536      1.02×   1.00–1.02
+x * 1.25 + 2.5, 16 to 65536, doubling, block 65536       1.00×   0.99–1.01
+x * 1.25 + 2.5, 16 to 65536, doubling, block auto        0.92×   0.92–0.93, beyond the A/A copy's noise
+sum(x * y), 16 elements, block 65536                     1.01×   0.99–1.04
+sum(x * y), 16 elements, block auto                      1.00×   0.99–1.05
+
+In build-groups.ts, faster beyond that noise: compiled a * b + c at 1 and 65,536 elements, 0.97× and 0.95×, the hypot expression at 16, 256 and 4,096, 0.98×, 0.90× and 0.92×, the f32 program at 1, 256 and 4,096, 0.97×, 0.99× and 0.97×, and the i32 program at 4,096, 0.91×. Every other compiled group took 0.97× to 1.00×.
+
+First runs, by first-runs.ts, 101 fresh instances per build and case, interleaved, the median:
+
+case                                              main       change     ratio   A/A
+first run, 16, block 65536                        72.3 µs    1.1 µs     0.02×   0.99×
+first run, 16, auto                               2.0 µs     1.1 µs     0.54×   1.00×
+first run, 65536, block 65536 (control)           122.3 µs   117.4 µs   0.96×   1.00×
+first pass, doubling 16..65536, block 65536       176.5 µs   161.9 µs   0.92×   1.00×
+first pass, doubling 16..65536, auto              48.1 µs    48.5 µs    1.01×   1.00×
+first pass, alternating 16/65536, block 65536     324.8 µs   325.5 µs   1.00×   1.00×
+
+The first passes over rising lengths, by growth.ts as in section 9, the median of 15 instances, in ms, and the pages after the pass:
+
+pass                                       main          A/A           change
+rising by 16 to 65,536, block 65,536       145.8 (42)    145.9 (42)    114.8 (55)
+rising by 16 to 65,536, block auto         106.2 (37)    106.5 (37)    107.7 (37)
+rising by 1 to 4,096, block 65,536         7.72 (42)     7.78 (42)     7.12 (25)
+doubling 16 to 65,536, block 65,536        0.25 (42)     0.25 (42)     0.29 (55)
+
+The pass rising by 16 at block 65,536 took 115 ms, where section 9's build took 127.0 in its own session, against main's 146.5. Its runs take the blocks that the scratch holds while they're half the run's or more, so the scratch grows less often, which may be the difference: it wasn't split further. The memory of section 1 is as section 9's but in one row: lengths doubling from 16 to 65,536 at block 65,536 grow the memory twice during their runs where section 9 grew it once, to the same 3,604,480 bytes, as runs on half blocks put off the scratch's growth. yarn bench:cold-start --runs 40, by the median, in µs:
+
+                                 main   change
+first compile(): f64 a * b + c   756    756
+first run, f64 a * b + c         309    298
+first run of an f32 program      242    232
+first run of an i32 program      305    287
+first run on 8192 f64, narrow    224    218
+first kernel call: f64 add       137    138

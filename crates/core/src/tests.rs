@@ -880,7 +880,12 @@ fn every_type_gives_the_same_results_with_a_capped_block() {
 #[test]
 fn scratch_is_aligned_for_v128_at_every_size() {
     fn check<T: Element>(scratch: &mut Scratch, len: usize) {
-        let p = scratch.reserve::<T>(len, || len);
+        // As a run does: room is made only when it falls short
+        if !scratch.holds(len * size_of::<T>()) {
+            scratch.make_room::<T>(len, 0, 0, || len);
+        }
+        assert!(scratch.holds(len * size_of::<T>()), "{len}");
+        let p = scratch.base::<T>();
         assert_eq!(p.addr() % 16, 0, "{len} of {}", size_of::<T>());
         assert!(scratch.bytes() >= len * size_of::<T>(), "{len} of {}", size_of::<T>());
     }
@@ -921,18 +926,41 @@ fn run_with_kept_scratch(program: &Program, scratch: &mut Scratch, len: usize, b
 }
 
 #[test]
-fn a_longer_run_takes_no_more_scratch_than_the_full_block() {
-    // The review's case: doubled, the scratch of a run on 65,520 elements
-    // grew to twice that for one on 65,536.
+fn a_longer_run_takes_the_blocks_that_the_scratch_holds_rather_than_grow_it() {
+    // The reviews' case: grown for 65,536 elements after 65,520, the scratch
+    // was reallocated beside an array, or doubled
     let program = scratch_program(ElementType::F64);
     // An automatic block of three f64 blocks within 32 KiB is 1,024
     for (block, full) in [(MAX_BLOCK, MAX_BLOCK), (0, 1024)] {
         let mut scratch = Scratch::new();
-        for len in [full - 16, full, full + 3, 5 * full] {
+        let held = run_with_kept_scratch(&program, &mut scratch, full - 16, block);
+        assert_eq!(held, scratch_needed::<f64>(full - 16, full), "block {block}");
+        for len in [full, full + 3, 5 * full] {
             let bytes = run_with_kept_scratch(&program, &mut scratch, len, block);
-            assert!(bytes >= scratch_needed::<f64>(len, full), "len {len} block {block}");
-            assert!(bytes <= scratch_needed::<f64>(full, full), "len {len} block {block}");
+            assert_eq!(bytes, held, "len {len} block {block}");
         }
+    }
+}
+
+#[test]
+fn a_run_on_the_held_blocks_gives_the_results_of_its_own() {
+    // out = a * 3 + -2 and sum(a * 3), on numbers whose sum rounds
+    let program = scratch_program(ElementType::F64);
+    let run = |scratch: &mut Scratch, a: &[f64]| {
+        let mut out = vec![0.0; a.len()];
+        let mut accs = [f64::NAN];
+        let args = [a.as_ptr().cast_mut(), out.as_mut_ptr()];
+        unsafe { program.run::<f64>(&args, a.len(), MAX_BLOCK, scratch, &mut accs) }.unwrap();
+        (out, accs[0].to_bits())
+    };
+    for (held, len) in [(600, 1000), (1000, 1999), (4096, 8000)] {
+        let a: Vec<f64> = (0..len).map(|i| (i as f64 * 0.37).sin() * 1e3).collect();
+        let alone = run(&mut Scratch::new(), &a);
+        let mut scratch = Scratch::new();
+        run(&mut scratch, &a[..held]);
+        let bytes = scratch.bytes();
+        assert_eq!(run(&mut scratch, &a), alone, "held {held} len {len}");
+        assert_eq!(scratch.bytes(), bytes, "held {held} len {len}");
     }
 }
 

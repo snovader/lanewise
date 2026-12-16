@@ -159,8 +159,10 @@ export class Heap {
         byteOffset: number,
         length: number
     ): ArrayLike<number> | null {
-        // A detached buffer is empty, and the memory never is
-        if (memory.byteLength !== 0) {
+        // The memory's buffer changes only when a grow detaches it. Its
+        // identity, unlike its byteLength, is no property that a caller can
+        // override on the buffer that a view exposes
+        if (memory === this.buffer()) {
             return null;
         }
         const kind = kindOf.call(values);

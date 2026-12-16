@@ -269,6 +269,28 @@ describe('freeing arrays', () => {
         expect(next).toHaveLength(length);
     });
 
+    it("frees a copy at once when converting a view throws, and throws its error, though its memory's buffer has a byteLength getter of its own that throws", async () => {
+        const instance = await Lanewise.load();
+        const length = 1024;
+        using array = instance.f64(length);
+        const source = new BigInt64Array(array.view().buffer, array.pointer, length);
+        // The error of the same conversion
+        const mixed = thrownBy(() => new Float64Array(1).set(new BigInt64Array(1) as never));
+        Object.defineProperty(source.buffer, 'byteLength', {
+            get(): never {
+                throw new Error('byteLength was read');
+            }
+        });
+
+        expect(() => instance.from(source as unknown as ArrayLike<number>)).toThrow(mixed);
+        using next = instance.f64(length);
+
+        // The same buffer: the memory didn't grow, which reading its
+        // byteLength can't tell here
+        expect(next.view().buffer).toBe(source.buffer);
+        expect(next).toHaveLength(length);
+    });
+
     it("frees a copy at once when a view's length property says fewer elements than it has, after the memory grew", async () => {
         const instance = await Lanewise.load();
         const length = MiB;

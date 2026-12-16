@@ -221,6 +221,26 @@ describe('copies of views of linear memory', () => {
         });
     }
 
+    it("copies a view after a grow, though its memory's buffer has a byteLength getter of its own that throws", async () => {
+        const instance = await Lanewise.load();
+        const length = MiB;
+        using array = instance.f64(length + 2);
+        array.view().set(SPECIAL);
+        const source = array.view().subarray(1, length + 1);
+        const reference = source.slice();
+        const bytesBefore = source.buffer.byteLength;
+        Object.defineProperty(source.buffer, 'byteLength', {
+            get(): never {
+                throw new Error('byteLength was read');
+            }
+        });
+
+        using copy = instance.from(source);
+
+        expect(array.view().buffer.byteLength).toBeGreaterThan(bytesBefore);
+        expectSameElements(copy.view(), reference);
+    });
+
     it('copies empty inputs, of linear memory and of JS', () => {
         using array = simd.f64(4);
         using own = simd.from(array.view().subarray(2, 2), 'i32');

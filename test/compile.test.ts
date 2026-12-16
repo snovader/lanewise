@@ -4,7 +4,7 @@ import type { DType, Expr, SimdArray } from 'lanewise';
 import { block, build, expressionCase, floatType, wideLimit } from './arbitraries.ts';
 import { expectSameElements } from './expectations.ts';
 import { simd, DEFAULT_WIDE_LIMIT } from './instance.ts';
-import { evaluate } from './reference.ts';
+import { evaluate, type Arith } from './reference.ts';
 
 afterEach(() => {
     simd.setWideLimitBytes(DEFAULT_WIDE_LIMIT);
@@ -82,6 +82,36 @@ describe('compiled expressions', () => {
         program.run(a, a, b);
 
         expectSameElements(a.view(), expected);
+    });
+
+    it('gives the same results when one program runs on lengths that change', () => {
+        // Constants and temporaries, whose scratch blocks follow the length
+        const floats = <T extends Arith<T>>(x: T, y: T): T =>
+            x.mul(1.25).add(y.mul(y)).sub(2.5).abs();
+        const ints = <T extends Arith<T>>(x: T, y: T): T =>
+            x.mul(3).add(y.mul(y)).sub(5).xor(x.shl(2));
+        const lengths = [16, 65_536, 1024, 0, 17, 65_536 + 3, 16];
+
+        for (const type of ['f64', 'f32', 'i32'] as const) {
+            const expression = type === 'i32' ? ints : floats;
+            for (const block of [0, 1024, 2 ** 16]) {
+                using program = simd.compile(expression, { dtype: type, block });
+                using dot = simd.compile((x, y) => x.mul(y).sum(), { dtype: type, block });
+                for (const length of lengths) {
+                    using x = simd.from(valuesOf(type, length, 1), type);
+                    using y = simd.from(valuesOf(type, length, 2), type);
+                    using out = simd[type](length);
+                    const expected = evaluate(type, [x.view(), y.view()], ([a, b]) =>
+                        expression(a, b)
+                    );
+
+                    program.run(out, x, y);
+
+                    expectSameElements(out.view(), expected);
+                    expect(dot.run(x, y)).toBe(simd.dot(x, y));
+                }
+            }
+        }
     });
 
     it('copies an input that is the result', () => {
@@ -289,3 +319,10 @@ describe('fusion and scheduling', () => {
         expect(temps(chain.listing)).toStrictEqual(['t0']);
     });
 });
+
+/** `length` deterministic values of `type`: spread over the int32 range, or small floats */
+function valuesOf(type: DType, length: number, seed: number): number[] {
+    return Array.from({ length }, (_, i) =>
+        type === 'i32' ? Math.imul(i + seed, 0x9e3779b9) : 4 * Math.sin(i * seed)
+    );
+}

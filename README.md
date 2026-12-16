@@ -128,10 +128,23 @@ Expressions (`simd.compile(build, { dtype?, inputs?, block? })`):
 - Programs hold WASM resources: `free()` them or use `using`. `run` is the
   program's own function, which needs no `this`: `const { run } = program`
   works, and keeps the program's resources while it's reachable.
-- `block` is the number of elements per block, an integer from 0 to 65,536. The
-  VM rounds it up to whole wide vectors. The default, 0, picks one that keeps
-  the scratch blocks within 32 KiB. Other values throw a `RangeError`. Results,
-  sums included, don't depend on it.
+- `block` is the largest number of elements per block, an integer from 0 to
+  65,536. The default, 0, picks one that keeps the scratch blocks within 32 KiB.
+  Other values throw a `RangeError`. The VM cuts a block longer than the arrays
+  to their length, and rounds it up to whole wide vectors, of 16 `f64` elements
+  or 32 `f32` or `i32`, so that a run's scratch blocks take at most a wide
+  vector more than its arrays: with a block of 65,536, a run on 16 `f64`
+  elements takes 16 per constant and temporary, not 65,536, and one on 17
+  takes 32. Results, sums included, don't depend on the block.
+- Scratch blocks are the instance's, one buffer for each element type, which
+  every program's runs share, and which doesn't shrink, so a short run after a
+  long one allocates nothing. A run whose blocks take more than 32 KiB, and that
+  the buffer doesn't hold, takes smaller ones that it does, whole wide vectors
+  of half its block at least, rather than grow it, since a buffer grown beside
+  an array is moved, and holds both copies a while. Otherwise the buffer grows
+  to twice its size, but no further than the program's blocks at their full
+  size. If the memory can't grow, the run takes the largest blocks that the
+  buffer holds or can grow to hold, down to a wide vector.
 
 Single kernels: `add`, `sub`, `mul`, `min`, `max`, `neg`, `abs`, `mulAdd`,
 `mulSub`, `sum` and `dot` for every type, `div` and `sqrt` for the floats, and

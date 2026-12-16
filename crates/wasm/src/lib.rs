@@ -16,7 +16,7 @@ use std::thread::LocalKey;
 
 use simd_core::ops::{self, Binary, FloatBinary, FloatUnary, IntBinary, IntUnary, Shift, Ternary, Unary};
 use simd_core::vector::ElementType;
-use simd_core::vm::{Program, VmElement, VmError};
+use simd_core::vm::{Program, Scratch, VmElement, VmError};
 
 /// Returned by the kernel exports for an opcode they don't implement.
 const STATUS_BAD_OPCODE: u32 = VmError::BadOpcode as u32;
@@ -33,12 +33,14 @@ static ALLOCATOR: allocator::Allocator = allocator::Allocator::new();
 static LAST_ERROR: AtomicU32 = AtomicU32::new(0);
 
 // The VM's scratch blocks, kept between calls so that a call allocates only
-// when a program needs more. An UnsafeCell rather than a RefCell, whose borrow
-// cost about 1 ns a call: see `run` for why a call has the buffer to itself.
+// when a run needs more than any before it: a program's blocks are as long as
+// its runs' arrays, up to its block size. An UnsafeCell rather than a
+// RefCell, whose borrow cost about 1 ns a call: see `run` for why a call has
+// the buffer to itself.
 thread_local! {
-    static SCRATCH_F64: UnsafeCell<Vec<f64>> = const { UnsafeCell::new(Vec::new()) };
-    static SCRATCH_F32: UnsafeCell<Vec<f32>> = const { UnsafeCell::new(Vec::new()) };
-    static SCRATCH_I32: UnsafeCell<Vec<i32>> = const { UnsafeCell::new(Vec::new()) };
+    static SCRATCH_F64: UnsafeCell<Scratch> = const { UnsafeCell::new(Scratch::new()) };
+    static SCRATCH_F32: UnsafeCell<Scratch> = const { UnsafeCell::new(Scratch::new()) };
+    static SCRATCH_I32: UnsafeCell<Scratch> = const { UnsafeCell::new(Scratch::new()) };
 }
 
 /// Allocates zeroed memory; returns 0 when out of memory or for an invalid
@@ -135,9 +137,9 @@ pub unsafe extern "C" fn vm_run(
     // SAFETY: guaranteed by the caller, with arrays of the program's type.
     unsafe {
         match program.element_type() {
-            ElementType::F64 => run(program, &SCRATCH_F64, args.cast(), n_args, len, block, accs),
-            ElementType::F32 => run(program, &SCRATCH_F32, args.cast(), n_args, len, block, accs),
-            ElementType::I32 => run(program, &SCRATCH_I32, args.cast(), n_args, len, block, accs),
+            ElementType::F64 => run::<f64>(program, &SCRATCH_F64, args.cast(), n_args, len, block, accs),
+            ElementType::F32 => run::<f32>(program, &SCRATCH_F32, args.cast(), n_args, len, block, accs),
+            ElementType::I32 => run::<i32>(program, &SCRATCH_I32, args.cast(), n_args, len, block, accs),
         }
     }
 }
@@ -148,7 +150,7 @@ pub unsafe extern "C" fn vm_run(
 /// As for [`vm_run`].
 unsafe fn run<T: VmElement>(
     program: &Program,
-    scratch: &'static LocalKey<UnsafeCell<Vec<T>>>,
+    scratch: &'static LocalKey<UnsafeCell<Scratch>>,
     args: *const *mut T,
     n_args: usize,
     len: usize,

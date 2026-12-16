@@ -3,7 +3,7 @@
 // test file in a process of its own.
 import { setFlagsFromString } from 'node:v8';
 import { describe, expect, it } from 'hypotes';
-import { Lanewise } from 'lanewise';
+import { Lanewise, type DType } from 'lanewise';
 
 const PAGE_BYTES = 64 * 1024;
 const PAGE_ELEMENTS = PAGE_BYTES / Float64Array.BYTES_PER_ELEMENT;
@@ -14,7 +14,168 @@ function memoryPages(simd: Lanewise): number {
     return probe.view().buffer.byteLength / PAGE_BYTES;
 }
 
+/**
+ * Pages of a fresh instance's memory after it runs `x * 1.25 + 2.5`, whose
+ * constants take two scratch blocks, twice on `length` elements in place
+ */
+async function pagesAfterRuns(
+    type: DType,
+    length: number,
+    block: number
+): Promise<{ before: number; after: number; detached: boolean }> {
+    const simd = await Lanewise.load();
+    using a = simd[type](length).fill(2);
+    using program = simd.compile(x => x.mul(1.25).add(2.5), { dtype: type, block });
+    const view = a.view();
+    const before = memoryPages(simd);
+
+    program.run(a, a);
+    program.run(a, a);
+
+    return { before, after: memoryPages(simd), detached: view.buffer.byteLength === 0 };
+}
+
+type Order = 'upfront' | 'after the first run' | 'after freeing the first';
+
+/**
+ * Pages of a fresh instance's memory after `x * 1.25 + 2.5` runs in place at
+ * the largest block on 65,520 elements and then on 65,536, whose array is
+ * allocated before the first run, after it, or after freeing the first array
+ */
+async function pagesAfterSequentialRuns(order: Order): Promise<number> {
+    const simd = await Lanewise.load();
+    using program = simd.compile(x => x.mul(1.25).add(2.5), { block: 2 ** 16 });
+    const shorter = simd.f64(2 ** 16 - 16).fill(2);
+    let longer = order === 'upfront' ? simd.f64(2 ** 16).fill(2) : undefined;
+
+    program.run(shorter, shorter);
+    if (order === 'after freeing the first') {
+        shorter.free();
+    }
+    longer ??= simd.f64(2 ** 16).fill(2);
+    program.run(longer, longer);
+
+    expect(longer.view().every(x => x === 5)).toBe(true);
+    return memoryPages(simd);
+}
+
 describe('linear memory', () => {
+    it('does not grow for the scratch of a short run with the largest block', async () => {
+        // Two f64 blocks of 65,536 took 1 MiB of scratch for 16 elements
+        const { before, after, detached } = await pagesAfterRuns('f64', 16, 2 ** 16);
+
+        expect(after).toBe(before);
+        expect(detached).toBe(false);
+    });
+
+    it('takes as much memory for a short run with the largest block as with the automatic one', async () => {
+        for (const type of ['f64', 'f32'] as const) {
+            for (const length of [16, 1024]) {
+                const largest = await pagesAfterRuns(type, length, 2 ** 16);
+                const automatic = await pagesAfterRuns(type, length, 0);
+
+                expect(largest.after).toBe(automatic.after);
+            }
+        }
+    });
+
+    it('does not grow for a run slightly longer than the last, with the largest block', async () => {
+        // Doubled, the scratch of 65,520 elements took 2 MiB more for 65,536
+        const simd = await Lanewise.load();
+        using shorter = simd.f64(2 ** 16 - 16).fill(2);
+        using longer = simd.f64(2 ** 16).fill(2);
+        using program = simd.compile(x => x.mul(1.25).add(2.5), { block: 2 ** 16 });
+
+        program.run(shorter, shorter);
+        const view = longer.view();
+        const before = memoryPages(simd);
+        program.run(longer, longer);
+
+        expect(memoryPages(simd)).toBe(before);
+        expect(view.buffer.byteLength).not.toBe(0);
+        expect(longer.view()[2 ** 16 - 1]).toBe(5);
+    });
+
+    it('takes as much memory for a slightly longer run whichever arrays were allocated between runs', async () => {
+        // Grown beside an array allocated after the first run, the scratch
+        // was reallocated elsewhere: 82 pages where main took 55, and a trap
+        // under a limit of 64
+        const orders = ['upfront', 'after the first run', 'after freeing the first'] as const;
+        const pages = [];
+        for (const order of orders) {
+            pages.push(await pagesAfterSequentialRuns(order));
+        }
+
+        expect(pages[1]).toBe(pages[0]);
+        expect(pages[2]).toBe(pages[0]);
+    });
+
+    it('completes a slightly longer run, whichever arrays were allocated between runs, under a limit', async () => {
+        setFlagsFromString('--wasm-max-mem-pages=64');
+        try {
+            for (const order of ['after the first run', 'after freeing the first'] as const) {
+                expect(await pagesAfterSequentialRuns(order)).toBeLessThanOrEqual(64);
+            }
+        } finally {
+            // V8's default, which leaves the limit to the engine
+            setFlagsFromString('--wasm-max-mem-pages=4294967295');
+        }
+    });
+
+    it('runs on the blocks that its scratch holds when the memory has no room for more', async () => {
+        setFlagsFromString('--wasm-max-mem-pages=64');
+        try {
+            const simd = await Lanewise.load();
+            using program = simd.compile(x => x.mul(1.25).add(2.5), { block: 2 ** 16 });
+            using short = simd.f64(2 ** 14).fill(2);
+            program.run(short, short);
+            using long = simd.f64(2 ** 16).fill(2);
+            // Fills the memory to its limit, and frees two pages: too few for
+            // blocks of 65,536, four times those the scratch holds
+            const fillers = [];
+            try {
+                for (;;) {
+                    fillers.push(simd.f64(PAGE_ELEMENTS));
+                }
+            } catch (error) {
+                expect(error).toBeInstanceOf(RangeError);
+            }
+            fillers.at(-1)?.free();
+            fillers.at(-2)?.free();
+
+            program.run(long, long);
+
+            expect(memoryPages(simd)).toBeLessThanOrEqual(64);
+            expect(long.view().every(x => x === 5)).toBe(true);
+        } finally {
+            setFlagsFromString('--wasm-max-mem-pages=4294967295');
+        }
+    });
+
+    it('runs a program of more blocks than its scratch holds when the memory has no room for them', async () => {
+        // The scratch, grown for blocks of 16, holds no wide vector for each
+        // of the reduction's blocks, and the memory has no room for them at
+        // their full size: the run trapped
+        setFlagsFromString('--wasm-max-mem-pages=64');
+        try {
+            const simd = await Lanewise.load();
+            using elementwise = simd.compile(x => x.mul(1.25).add(2.5), { block: 2 ** 16 });
+            using reduction = simd.compile(x => x.mul(1.25).add(2.5).sum(), { block: 2 ** 15 });
+            using short = simd.f64(16).fill(2);
+            elementwise.run(short, short);
+            using first = simd.f64(81_920).fill(2);
+            using second = simd.f64(2 ** 17);
+
+            const sum = reduction.run(first);
+
+            expect(sum).toBe(409_600);
+            expect(memoryPages(simd)).toBeLessThanOrEqual(64);
+            expect(second).toHaveLength(2 ** 17);
+        } finally {
+            setFlagsFromString('--wasm-max-mem-pages=4294967295');
+        }
+    });
+
     it('grows in few steps as arrays accumulate, each by half the memory at most', async () => {
         const simd = await Lanewise.load();
         const sizes = [memoryPages(simd)];

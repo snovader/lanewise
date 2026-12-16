@@ -5,7 +5,7 @@ use crate::ops::{
     float_unary_with, int_binary_with, int_unary_with, shift_with, ternary_with, unary_with,
 };
 use crate::vector::{Element, ElementType, FloatVector, IntVector, Vector};
-use crate::vm::{MAX_BLOCK, Opcode, Program, VERSION, VmError};
+use crate::vm::{MAX_BLOCK, Opcode, Program, Scratch, VERSION, VmElement, VmError};
 
 /// Values that exercise every special case of the operations.
 const SPECIAL: [f64; 14] = [
@@ -236,7 +236,7 @@ macro_rules! element_tests {
                             out.as_mut_ptr(),
                             out2.as_mut_ptr(),
                         ];
-                        unsafe { program.run::<$t>(&args, len, block, &mut Vec::new(), &mut []) }.unwrap();
+                        unsafe { program.run::<$t>(&args, len, block, &mut Scratch::new(), &mut []) }.unwrap();
                         let what = format!("len {len} block {block}");
                         assert_same(
                             &out,
@@ -284,7 +284,7 @@ macro_rules! element_tests {
                     for block in [0, 64, 1024, MAX_BLOCK + 1, u32::MAX as usize, usize::MAX] {
                         let mut accs = [0.0; 2];
                         let args = [a.as_ptr().cast_mut(), b.as_ptr().cast_mut()];
-                        unsafe { program.run::<$t>(&args, len, block, &mut Vec::new(), &mut accs) }.unwrap();
+                        unsafe { program.run::<$t>(&args, len, block, &mut Scratch::new(), &mut accs) }.unwrap();
                         assert_eq!(
                             accs[0].to_bits(),
                             expected.to_bits(),
@@ -540,7 +540,7 @@ mod i32_tests {
                     out.as_mut_ptr(),
                     out2.as_mut_ptr(),
                 ];
-                unsafe { program.run::<i32>(&args, len, block, &mut Vec::new(), &mut accs) }.unwrap();
+                unsafe { program.run::<i32>(&args, len, block, &mut Scratch::new(), &mut accs) }.unwrap();
                 let what = format!("len {len} block {block}");
                 assert_same(
                     &out,
@@ -692,12 +692,312 @@ fn run_checks_element_type_and_argument_count() {
     let program = Program::new(&code(ElementType::F64, 2, 0, 0, 0, &[[Opcode::Add as u32, 1, 0, 1, 0]])).unwrap();
     let args = [core::ptr::null_mut::<f64>()];
     assert_eq!(
-        unsafe { program.run(&args, 0, 0, &mut Vec::new(), &mut []) },
+        unsafe { program.run(&args, 0, 0, &mut Scratch::new(), &mut []) },
         Err(VmError::WrongArgumentCount)
     );
     let args = [core::ptr::null_mut::<i32>(); 2];
     assert_eq!(
-        unsafe { program.run(&args, 0, 0, &mut Vec::new(), &mut []) },
+        unsafe { program.run(&args, 0, 0, &mut Scratch::new(), &mut []) },
         Err(VmError::WrongElementType)
+    );
+}
+
+/// `out = a * 3 + -2` and `sum(a * 3)`, through a temporary, with two
+/// constants and an accumulator: three scratch blocks.
+fn scratch_program(element_type: ElementType) -> Program {
+    // r0 = a, r1 = out, r2 = 3, r3 = -2, r4 = t0
+    let mut code = header(element_type, 2, 2, 1, 1);
+    code.push(3);
+    for value in [3f64, -2.0] {
+        let bits = value.to_bits();
+        code.extend([bits as u32, (bits >> 32) as u32]);
+    }
+    code.extend(
+        [
+            [Opcode::Mul as u32, 4, 0, 2, 0],
+            [Opcode::Add as u32, 1, 4, 3, 0],
+            [Opcode::Sum as u32, 0, 4, 0, 0],
+        ]
+        .iter()
+        .flatten(),
+    );
+    Program::new(&code).unwrap()
+}
+
+/// Small integers, whose products and sums every element type holds exactly,
+/// so that the three types' results are the same numbers.
+fn small_integers(len: usize) -> Vec<f64> {
+    (0..len).map(|i| (i % 17) as f64 - 8.0).collect()
+}
+
+/// Runs [`scratch_program`] on `T` with a fresh scratch, and gives the
+/// output, the sum and the scratch's bytes.
+fn run_with_fresh_scratch<T: VmElement>(len: usize, block: usize) -> (Vec<f64>, f64, usize) {
+    let program = scratch_program(T::TYPE);
+    let a: Vec<T> = small_integers(len).into_iter().map(T::from_f64).collect();
+    let mut out = vec![T::default(); len];
+    let mut scratch = Scratch::new();
+    let mut accs = [f64::NAN];
+    let args = [a.as_ptr().cast_mut(), out.as_mut_ptr()];
+    unsafe { program.run::<T>(&args, len, block, &mut scratch, &mut accs) }.unwrap();
+    (out.into_iter().map(T::to_f64).collect(), accs[0], scratch.bytes())
+}
+
+/// The bytes of scratch that a run over `len` elements with an explicit
+/// `block` takes: a wide vector per accumulator, and three blocks of no more
+/// elements than the run takes at once, rounded up to whole wide vectors,
+/// and 8 bytes to align them for v128.
+fn scratch_needed<T: Element>(len: usize, block: usize) -> usize {
+    let lanes = <T::Wide as Vector<T>>::LANES;
+    (lanes + 3 * block.min(MAX_BLOCK).min(len.max(1)).next_multiple_of(lanes)) * size_of::<T>() + 8
+}
+
+fn check_scratch_scales_with_the_run<T: VmElement>() {
+    let lanes = <T::Wide as Vector<T>>::LANES;
+    let lengths = [
+        0,
+        1,
+        lanes - 1,
+        lanes,
+        lanes + 1,
+        3 * lanes,
+        100,
+        1000,
+        1027,
+        MAX_BLOCK + 3,
+    ];
+    for len in lengths {
+        let expected_out: Vec<f64> = small_integers(len).iter().map(|x| x * 3.0 - 2.0).collect();
+        let expected_sum: f64 = small_integers(len).iter().map(|x| x * 3.0).sum();
+        for block in [0, 1, 64, 100, 1024, MAX_BLOCK, usize::MAX] {
+            let what = format!("{:?} len {len} block {block}", T::TYPE);
+            let (out, sum, scratch) = run_with_fresh_scratch::<T>(len, block);
+            assert_eq!(out, expected_out, "{what}");
+            assert_eq!(sum, expected_sum, "{what}");
+            if block == 0 {
+                // An automatic block is the run's length, rounded, up to 128
+                // elements at least, and keeps the blocks within 32 KiB.
+                if len <= 128 {
+                    assert_eq!(scratch, scratch_needed::<T>(len, MAX_BLOCK), "{what}");
+                }
+                assert!(scratch - lanes * size_of::<T>() - 8 <= 32 * 1024, "{what}");
+            } else {
+                assert_eq!(scratch, scratch_needed::<T>(len, block), "{what}");
+            }
+        }
+    }
+}
+
+#[test]
+fn scratch_scales_with_the_run_rather_than_the_block() {
+    check_scratch_scales_with_the_run::<f64>();
+    check_scratch_scales_with_the_run::<f32>();
+    check_scratch_scales_with_the_run::<i32>();
+}
+
+#[test]
+fn scratch_holds_16_elements_of_constants_for_a_run_of_16() {
+    // The audit's case: two f64 constants, at a block of 65,536, took 1 MiB.
+    let (_, _, scratch) = run_with_fresh_scratch::<f64>(16, MAX_BLOCK);
+    assert_eq!(scratch, (16 + 3 * 16) * 8 + 8);
+}
+
+#[test]
+fn kept_scratch_grows_for_a_longer_run_and_is_kept_for_a_shorter_one() {
+    let program = scratch_program(ElementType::F64);
+    let mut scratch = Scratch::new();
+    let mut bytes_seen = Vec::new();
+    for len in [16, 1000, 16, 0, 5000, 1] {
+        let a = small_integers(len);
+        let mut out = vec![0.0; len];
+        let mut accs = [f64::NAN];
+        let args = [a.as_ptr().cast_mut(), out.as_mut_ptr()];
+        unsafe { program.run::<f64>(&args, len, MAX_BLOCK, &mut scratch, &mut accs) }.unwrap();
+        let expected: Vec<f64> = a.iter().map(|x| x * 3.0 - 2.0).collect();
+        assert_eq!(out, expected, "len {len}");
+        assert_eq!(accs[0], a.iter().map(|x| x * 3.0).sum::<f64>(), "len {len}");
+        bytes_seen.push(scratch.bytes());
+    }
+    let longest = |len| scratch_needed::<f64>(len, MAX_BLOCK);
+    assert_eq!(
+        bytes_seen,
+        [
+            longest(16),
+            longest(1000),
+            longest(1000),
+            longest(1000),
+            longest(5000),
+            longest(5000)
+        ]
+    );
+}
+
+#[test]
+fn a_program_without_scratch_blocks_or_accumulators_allocates_no_scratch() {
+    // out = a * b + c, which lays out nothing
+    let program = Program::new(&code(
+        ElementType::F64,
+        4,
+        0,
+        0,
+        0,
+        &[[Opcode::MulAdd as u32, 3, 0, 1, 2]],
+    ))
+    .unwrap();
+    for len in [0, 1, 16, 1000] {
+        for block in [0, MAX_BLOCK] {
+            let [a, b, c] = [1.5, 2.0, -0.5].map(|x| vec![x; len]);
+            let mut out = vec![f64::NAN; len];
+            let mut scratch = Scratch::new();
+            let args = [
+                a.as_ptr().cast_mut(),
+                b.as_ptr().cast_mut(),
+                c.as_ptr().cast_mut(),
+                out.as_mut_ptr(),
+            ];
+            unsafe { program.run::<f64>(&args, len, block, &mut scratch, &mut []) }.unwrap();
+            assert_eq!(out, vec![2.5; len], "len {len} block {block}");
+            assert_eq!(scratch.bytes(), 0, "len {len} block {block}");
+        }
+    }
+}
+
+#[test]
+fn every_type_gives_the_same_results_with_a_capped_block() {
+    for len in [0, 1, 15, 16, 17, 33, 1027, MAX_BLOCK + 3] {
+        for block in [0, 64, MAX_BLOCK] {
+            let f64_run = run_with_fresh_scratch::<f64>(len, block);
+            let f32_run = run_with_fresh_scratch::<f32>(len, block);
+            let i32_run = run_with_fresh_scratch::<i32>(len, block);
+            assert_eq!(f64_run.0, f32_run.0, "f32 len {len} block {block}");
+            assert_eq!(f64_run.0, i32_run.0, "i32 len {len} block {block}");
+            assert_eq!(f64_run.1, f32_run.1, "f32 sum len {len} block {block}");
+            assert_eq!(f64_run.1, i32_run.1, "i32 sum len {len} block {block}");
+        }
+    }
+}
+
+#[test]
+fn scratch_is_aligned_for_v128_at_every_size() {
+    fn check<T: Element>(scratch: &mut Scratch, len: usize) {
+        // As a run does: room is made only when it falls short
+        if !scratch.holds(len * size_of::<T>()) {
+            scratch.make_room::<T>(len, 0, 0, || len);
+        }
+        assert!(scratch.holds(len * size_of::<T>()), "{len}");
+        let p = scratch.base::<T>();
+        assert_eq!(p.addr() % 16, 0, "{len} of {}", size_of::<T>());
+        assert!(scratch.bytes() >= len * size_of::<T>(), "{len} of {}", size_of::<T>());
+    }
+    let mut scratch = Scratch::new();
+    check::<f64>(&mut scratch, 0);
+    assert_eq!(scratch.bytes(), 0);
+    // Growing step by step moves the buffer to wherever the allocator has room
+    for len in (1..2000).step_by(37) {
+        check::<f64>(&mut scratch, len);
+        check::<f32>(&mut scratch, 3 * len);
+        check::<i32>(&mut scratch, 5 * len);
+    }
+}
+
+#[test]
+fn an_element_types_size_is_its_elements() {
+    assert_eq!(ElementType::F64.size(), size_of::<f64>());
+    assert_eq!(ElementType::F32.size(), size_of::<f32>());
+    assert_eq!(ElementType::I32.size(), size_of::<i32>());
+}
+
+/// Runs [`scratch_program`] on `f64` over `len` elements with a kept
+/// scratch, checks its results, and gives the scratch's bytes.
+fn run_with_kept_scratch(program: &Program, scratch: &mut Scratch, len: usize, block: usize) -> usize {
+    let a = small_integers(len);
+    let mut out = vec![0.0; len];
+    let mut accs = [f64::NAN];
+    let args = [a.as_ptr().cast_mut(), out.as_mut_ptr()];
+    unsafe { program.run::<f64>(&args, len, block, scratch, &mut accs) }.unwrap();
+    let expected: Vec<f64> = a.iter().map(|x| x * 3.0 - 2.0).collect();
+    assert_eq!(out, expected, "len {len} block {block}");
+    assert_eq!(
+        accs[0],
+        a.iter().map(|x| x * 3.0).sum::<f64>(),
+        "len {len} block {block}"
+    );
+    scratch.bytes()
+}
+
+#[test]
+fn a_longer_run_takes_the_blocks_that_the_scratch_holds_rather_than_grow_it() {
+    // The reviews' case: grown for 65,536 elements after 65,520, the scratch
+    // was reallocated beside an array, or doubled
+    let program = scratch_program(ElementType::F64);
+    let mut scratch = Scratch::new();
+    let held = run_with_kept_scratch(&program, &mut scratch, MAX_BLOCK - 16, MAX_BLOCK);
+    assert_eq!(held, scratch_needed::<f64>(MAX_BLOCK - 16, MAX_BLOCK));
+    for len in [MAX_BLOCK, MAX_BLOCK + 3, 5 * MAX_BLOCK] {
+        assert_eq!(
+            run_with_kept_scratch(&program, &mut scratch, len, MAX_BLOCK),
+            held,
+            "len {len}"
+        );
+    }
+}
+
+#[test]
+fn a_longer_run_within_32_kib_of_blocks_grows_the_scratch() {
+    // Run on held blocks, a run within them made room on every call: on 32
+    // elements after one on 16, that took 1.15× as long
+    let program = scratch_program(ElementType::F64);
+    // An automatic block of three f64 blocks within 32 KiB is 1,024
+    for (block, shorter, longer) in [(MAX_BLOCK, 16, 32), (MAX_BLOCK, 640, 1024), (0, 1008, 1024)] {
+        let mut scratch = Scratch::new();
+        let held = run_with_kept_scratch(&program, &mut scratch, shorter, block);
+        let grown = run_with_kept_scratch(&program, &mut scratch, longer, block);
+        assert!(grown > held, "{shorter} then {longer} at block {block}");
+        assert!(
+            grown >= scratch_needed::<f64>(longer, block),
+            "{shorter} then {longer} at block {block}"
+        );
+    }
+}
+
+#[test]
+fn a_run_on_the_held_blocks_gives_the_results_of_its_own() {
+    // out = a * 3 + -2 and sum(a * 3), on numbers whose sum rounds
+    let program = scratch_program(ElementType::F64);
+    let run = |scratch: &mut Scratch, a: &[f64]| {
+        let mut out = vec![0.0; a.len()];
+        let mut accs = [f64::NAN];
+        let args = [a.as_ptr().cast_mut(), out.as_mut_ptr()];
+        unsafe { program.run::<f64>(&args, a.len(), MAX_BLOCK, scratch, &mut accs) }.unwrap();
+        (out, accs[0].to_bits())
+    };
+    for (held, len) in [(2000, 3999), (4096, 8000), (20_000, 39_000)] {
+        let a: Vec<f64> = (0..len).map(|i| (i as f64 * 0.37).sin() * 1e3).collect();
+        let alone = run(&mut Scratch::new(), &a);
+        let mut scratch = Scratch::new();
+        run(&mut scratch, &a[..held]);
+        let bytes = scratch.bytes();
+        assert_eq!(run(&mut scratch, &a), alone, "held {held} len {len}");
+        assert_eq!(scratch.bytes(), bytes, "held {held} len {len}");
+    }
+}
+
+#[test]
+fn scratch_grows_a_few_times_for_lengths_that_rise_step_by_step() {
+    let program = scratch_program(ElementType::F64);
+    let mut scratch = Scratch::new();
+    let mut sizes = Vec::new();
+    for len in (16..=8192).step_by(16) {
+        let bytes = run_with_kept_scratch(&program, &mut scratch, len, MAX_BLOCK);
+        if sizes.last() != Some(&bytes) {
+            sizes.push(bytes);
+        }
+    }
+    // From 520 bytes, doubling to 266,240 for the 196,744 of the longest: 10
+    // sizes, where growing by each step's need took 512
+    assert!(sizes.len() <= 11, "{sizes:?}");
+    assert!(
+        *sizes.last().unwrap() <= 2 * scratch_needed::<f64>(8192, MAX_BLOCK),
+        "{sizes:?}"
     );
 }

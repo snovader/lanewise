@@ -152,6 +152,30 @@ describe('linear memory', () => {
         }
     });
 
+    it('runs a program of more blocks than its scratch holds when the memory has no room for them', async () => {
+        // The scratch, grown for blocks of 16, holds no wide vector for each
+        // of the reduction's blocks, and the memory has no room for them at
+        // their full size: the run trapped
+        setFlagsFromString('--wasm-max-mem-pages=64');
+        try {
+            const simd = await Lanewise.load();
+            using elementwise = simd.compile(x => x.mul(1.25).add(2.5), { block: 2 ** 16 });
+            using reduction = simd.compile(x => x.mul(1.25).add(2.5).sum(), { block: 2 ** 15 });
+            using short = simd.f64(16).fill(2);
+            elementwise.run(short, short);
+            using first = simd.f64(81_920).fill(2);
+            using second = simd.f64(2 ** 17);
+
+            const sum = reduction.run(first);
+
+            expect(sum).toBe(409_600);
+            expect(memoryPages(simd)).toBeLessThanOrEqual(64);
+            expect(second).toHaveLength(2 ** 17);
+        } finally {
+            setFlagsFromString('--wasm-max-mem-pages=4294967295');
+        }
+    });
+
     it('grows in few steps as arrays accumulate, each by half the memory at most', async () => {
         const simd = await Lanewise.load();
         const sizes = [memoryPages(simd)];

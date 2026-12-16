@@ -1,7 +1,8 @@
 // The groups of this checkout's build, for benchmarks/compare-builds.ts, which
 // imports this module of two checkouts and times each variant of one against
-// the other's: the expressions' groups at 1 to 65,536 elements, and a compiled
-// f32 and i32 program at each length.
+// the other's: the expressions' groups at 1 to 65,536 elements, a compiled
+// f32 and i32 program at each length, and steady runs on 32 elements of a
+// scratch first grown for 16.
 //
 // `lanewise` resolves to this checkout's library, and so to its module. The
 // groups, the inputs and their calls are this checkout's files too, which V8
@@ -20,6 +21,11 @@ import {
 
 /** From a call's overhead alone to arrays beyond L1, at the narrow width */
 const LENGTHS = [1, 16, 256, 4096, 65_536];
+/**
+ * The first runs' lengths before steady runs on 32 elements: a scratch grown
+ * for blocks of 16 elements, and one grown for 32 from the start
+ */
+const FIRST_RUNS = [16, 32];
 /** Scales the inputs' (−4, 4) to most of the int32 range */
 const I32_SCALE = 2 ** 28;
 
@@ -31,7 +37,8 @@ export const groups: Group[] = [
         LENGTHS.map((length, i) => group(simd, sets[i], length))
     ),
     ...LENGTHS.map((length, i) => f32Group(sets[i], length)),
-    ...LENGTHS.map((length, i) => i32Group(sets[i], length))
+    ...LENGTHS.map((length, i) => i32Group(sets[i], length)),
+    ...(await Promise.all(FIRST_RUNS.map(first => afterFirstRunGroup(first))))
 ];
 
 /** `out = sqrt(a * a + b * b) * c - 1` on f32, compiled */
@@ -109,6 +116,42 @@ function i32Group(sets: InputSets, length: number): Group {
                     inTurn<Operands<SimdArray<'i32'>>>(wasm),
                     (out, a, b, c) => {
                         compiled.run(out, a, b, c);
+                    }
+                )
+            }
+        ]
+    };
+}
+
+/**
+ * `out = a * 1.25 + 2.5` on 32 elements, compiled, on an instance of its own,
+ * whose scratch the other groups don't grow, after a first run on `first`
+ * elements
+ */
+async function afterFirstRunGroup(first: number): Promise<Group> {
+    const own = await Lanewise.load();
+    const compiled = own.compile(a => a.mul(1.25).add(2.5));
+    using warm = own.f64(first).fill(1);
+    compiled.run(warm, warm);
+    const { js, wasm } = inputSets(own, 32);
+
+    const [arrays] = wasm;
+    compiled.run(arrays.out, arrays.a);
+    checkSame(
+        arrays.out.view(),
+        js[0].a.map(a => a * 1.25 + 2.5),
+        'compiled a * 1.25 + 2.5'
+    );
+
+    return {
+        name: `a * 1.25 + 2.5, 32 elements, after a first run on ${first}`,
+        variants: [
+            {
+                name: 'compiled',
+                run: operandsCall(
+                    inTurn<Operands<SimdArray<'f64'>>>(wasm),
+                    (out, a) => {
+                        compiled.run(out, a);
                     }
                 )
             }

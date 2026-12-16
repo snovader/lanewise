@@ -930,15 +930,33 @@ fn a_longer_run_takes_the_blocks_that_the_scratch_holds_rather_than_grow_it() {
     // The reviews' case: grown for 65,536 elements after 65,520, the scratch
     // was reallocated beside an array, or doubled
     let program = scratch_program(ElementType::F64);
+    let mut scratch = Scratch::new();
+    let held = run_with_kept_scratch(&program, &mut scratch, MAX_BLOCK - 16, MAX_BLOCK);
+    assert_eq!(held, scratch_needed::<f64>(MAX_BLOCK - 16, MAX_BLOCK));
+    for len in [MAX_BLOCK, MAX_BLOCK + 3, 5 * MAX_BLOCK] {
+        assert_eq!(
+            run_with_kept_scratch(&program, &mut scratch, len, MAX_BLOCK),
+            held,
+            "len {len}"
+        );
+    }
+}
+
+#[test]
+fn a_longer_run_within_32_kib_of_blocks_grows_the_scratch() {
+    // Run on held blocks, a run within them made room on every call: on 32
+    // elements after one on 16, that took 1.15× as long
+    let program = scratch_program(ElementType::F64);
     // An automatic block of three f64 blocks within 32 KiB is 1,024
-    for (block, full) in [(MAX_BLOCK, MAX_BLOCK), (0, 1024)] {
+    for (block, shorter, longer) in [(MAX_BLOCK, 16, 32), (MAX_BLOCK, 640, 1024), (0, 1008, 1024)] {
         let mut scratch = Scratch::new();
-        let held = run_with_kept_scratch(&program, &mut scratch, full - 16, block);
-        assert_eq!(held, scratch_needed::<f64>(full - 16, full), "block {block}");
-        for len in [full, full + 3, 5 * full] {
-            let bytes = run_with_kept_scratch(&program, &mut scratch, len, block);
-            assert_eq!(bytes, held, "len {len} block {block}");
-        }
+        let held = run_with_kept_scratch(&program, &mut scratch, shorter, block);
+        let grown = run_with_kept_scratch(&program, &mut scratch, longer, block);
+        assert!(grown > held, "{shorter} then {longer} at block {block}");
+        assert!(
+            grown >= scratch_needed::<f64>(longer, block),
+            "{shorter} then {longer} at block {block}"
+        );
     }
 }
 
@@ -953,7 +971,7 @@ fn a_run_on_the_held_blocks_gives_the_results_of_its_own() {
         unsafe { program.run::<f64>(&args, a.len(), MAX_BLOCK, scratch, &mut accs) }.unwrap();
         (out, accs[0].to_bits())
     };
-    for (held, len) in [(600, 1000), (1000, 1999), (4096, 8000)] {
+    for (held, len) in [(2000, 3999), (4096, 8000), (20_000, 39_000)] {
         let a: Vec<f64> = (0..len).map(|i| (i as f64 * 0.37).sin() * 1e3).collect();
         let alone = run(&mut Scratch::new(), &a);
         let mut scratch = Scratch::new();

@@ -133,12 +133,13 @@ Expressions (`simd.compile(build, { dtype?, inputs?, block? })`):
   takes 32. Results, sums included, don't depend on the block.
 - Scratch blocks are the instance's, one buffer for each element type, which
   every program's runs share, and which doesn't shrink, so a short run after a
-  long one allocates nothing. A run whose blocks the buffer doesn't hold takes
-  smaller ones that it does, whole wide vectors of half its block at least,
-  rather than grow it, since a buffer grown beside an array is moved, and holds
-  both copies a while. Otherwise the buffer grows to twice its size, but no
-  further than the program's blocks at their full size, and if the memory can't
-  grow, the run takes the blocks that the buffer holds.
+  long one allocates nothing. A run whose blocks take more than 32 KiB, and that
+  the buffer doesn't hold, takes smaller ones that it does, whole wide vectors
+  of half its block at least, rather than grow it, since a buffer grown beside
+  an array is moved, and holds both copies a while. Otherwise the buffer grows
+  to twice its size, but no further than the program's blocks at their full
+  size. If the memory can't grow, the run takes the largest blocks that the
+  buffer holds or can grow to hold, down to a wide vector.
 
 Single kernels: `add`, `sub`, `mul`, `min`, `max`, `neg`, `abs`, `mulAdd`,
 `mulSub`, `sum` and `dot` for every type, `div` and `sqrt` for the floats, and

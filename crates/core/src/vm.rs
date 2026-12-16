@@ -116,17 +116,19 @@ enum Insn {
 /// any element type. Keep one between calls of [`Program::run`]: it grows
 /// when a run needs more than any before it, and never shrinks.
 ///
-/// A run whose blocks it doesn't hold takes smaller ones that it does, of
-/// half the run's block at least, rather than grow it. Grown, it's
-/// reallocated, and when an array lay after it, elsewhere: a run on 65,536
-/// elements after one on 65,520 then took the memory from 55 pages to 82,
-/// and trapped under a limit of 64, where main took 55. Otherwise it grows
-/// to twice what it held, so that runs on lengths that rise step by step
-/// reallocate it a few times rather than at each step, but no further than
-/// the program's blocks at their full size, which a run of it took before
-/// blocks were cut to a run's length: doubled without that bound, the same
-/// two runs took 2 MiB more. And if it can't grow, a run takes the blocks
-/// that it holds, of a wide vector at least. By
+/// A run whose blocks it doesn't hold, of more than 32 KiB, takes smaller
+/// ones that it does, of half the run's block at least, rather than grow it.
+/// Grown, it's reallocated, and when an array lay after it, elsewhere: a run
+/// on 65,536 elements after one on 65,520 then took the memory from 55 pages
+/// to 82, and trapped under a limit of 64, where main took 55. Within 32
+/// KiB, growing costs little memory, and a run on held blocks would make
+/// room on every call. Otherwise it grows to twice what it held, so that
+/// runs on lengths that rise step by step reallocate it a few times rather
+/// than at each step, but no further than the program's blocks at their full
+/// size, which a run of it took before blocks were cut to a run's length:
+/// doubled without that bound, the same two runs took 2 MiB more. And if it
+/// can't grow, a run takes the largest blocks that it can grow to hold, or
+/// holds, halving its block down to a wide vector. By
 /// `results/scratch-by-length.txt`.
 ///
 /// dlmalloc aligns its allocations on wasm32 for 8 bytes. Growing step by
@@ -184,7 +186,7 @@ impl Scratch {
     /// vector's lanes, or of smaller blocks that the scratch holds: gives the
     /// block that it set up. That's a multiple of the lanes too, and of half
     /// `block` at least, or, where the memory can't grow, of one wide vector
-    /// at least. `most()` is the most elements that the program could ask
+    /// at least. Blocks of 32 KiB or less, it grows for. `most()` is the most elements that the program could ask
     /// for: the bound of its growth.
     pub(crate) fn make_room<T: Element>(
         &mut self,
@@ -206,14 +208,48 @@ impl Scratch {
             })
             .filter(|&held| held >= lanes);
 
+        // Within the automatic block's bytes, growing costs little memory,
+        // and a run on held blocks would make room on every call: on 32
+        // elements after one on 16, that took 1.15× as long.
+        let large = wanted * size > AUTO_BLOCK_BYTES;
         let taken = match held {
-            Some(held) if 2 * held >= block => held,
+            Some(held) if large && 2 * held >= block => held,
             _ if self.grow(wanted * size, most() * size) => block,
-            Some(held) => held,
-            None => handle_alloc_error(alloc::Layout::array::<T>(wanted).unwrap_or(alloc::Layout::new::<T>())),
+            _ => self.grow_for_smaller_blocks::<T>(acc_len, blocks, block, held),
         };
         self.extend_room((acc_len + blocks * taken) * size);
         taken
+    }
+
+    /// The largest block, of whole wide vectors, that the buffer holds or
+    /// that it can grow to hold, where it can't grow for `block`: halves of
+    /// it, down to a wide vector, larger than `held`, or else `held`.
+    #[cold]
+    fn grow_for_smaller_blocks<T: Element>(
+        &mut self,
+        acc_len: usize,
+        blocks: usize,
+        block: usize,
+        held: Option<usize>,
+    ) -> usize {
+        let lanes = <T::Wide as Vector<T>>::LANES;
+        let size = size_of::<T>();
+        let floor = held.unwrap_or(0);
+        let mut smaller = block;
+        while smaller > lanes {
+            smaller = (smaller / 2 / lanes).max(1) * lanes;
+            if smaller <= floor {
+                break;
+            }
+            let bytes = (acc_len + blocks * smaller) * size;
+            if self.grow(bytes, bytes) {
+                return smaller;
+            }
+        }
+        held.unwrap_or_else(|| {
+            let least = acc_len + blocks * lanes;
+            handle_alloc_error(alloc::Layout::array::<T>(least).unwrap_or(alloc::Layout::new::<T>()))
+        })
     }
 
     /// The bytes from `base` to the end of the allocated buffer.

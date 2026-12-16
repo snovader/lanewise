@@ -148,6 +148,32 @@ export class Heap {
     }
 
     /**
+     * `values` over the current memory, if they're a typed array of `memory`,
+     * and a grow has detached `memory` since: a typed array of the same kind,
+     * at the `byteOffset` and of the `length` that `byteOffsetOf()` and
+     * `typedLengthOf()` read before the grow. Null for any other values.
+     */
+    reattach(
+        values: ArrayLike<number>,
+        memory: ArrayBuffer,
+        byteOffset: number,
+        length: number
+    ): ArrayLike<number> | null {
+        // The memory's buffer changes only when a grow detaches it. Its
+        // identity, unlike its byteLength, is no property that a caller can
+        // override on the buffer that a view exposes
+        if (memory === this.buffer()) {
+            return null;
+        }
+        const kind = kindOf.call(values);
+        const View = kind == null ? undefined : TYPED_ARRAYS.get(kind);
+        if (View == null || bufferOf.call(values) !== memory) {
+            return null;
+        }
+        return new View(this.buffer(), byteOffset, length);
+    }
+
+    /**
      * Reading memory.buffer is an API call that costs about 10 ns; a view of
      * the whole (never empty) memory has length 0 only once growth detached
      * it. The accessors test this themselves and call `#refresh()` only then,
@@ -166,6 +192,79 @@ export class Heap {
     }
 }
 
+/**
+ * A typed array's byte offset, which a grow of its memory sets to 0, or 0 for
+ * any other value. Read from its internal slot, which neither a subclass's
+ * getter nor a proxy can change, so no caller's code runs and none decides
+ * where a copy reads. A property read, which V8 inlines, took about 1 ns less
+ * a call of `from()`, by `results/from-growth.txt`.
+ */
+export function byteOffsetOf(values: unknown): number {
+    return kindOf.call(values) == null ? 0 : byteOffsetGetter.call(values);
+}
+
+/**
+ * A typed array's own length, which a grow of its memory sets to 0, or 0 for
+ * any other value. Read as `byteOffsetOf()` reads the offset: `set()` copies
+ * this length, not what a `length` property of a subclass or the instance
+ * says.
+ */
+export function typedLengthOf(values: unknown): number {
+    return kindOf.call(values) == null ? 0 : lengthGetter.call(values);
+}
+
 function cannotAllocate(bytes: number): never {
     throw new RangeError(`cannot allocate ${bytes} bytes in WASM memory`);
 }
+
+/**
+ * The accessors of `%TypedArray%.prototype`, which read a typed array's
+ * internal slots, as neither a subclass nor a proxy can change them. A
+ * detached typed array keeps its kind and its buffer, but its offset and
+ * length read as 0.
+ */
+const TYPED_ARRAY_PROTOTYPE = Object.getPrototypeOf(
+    Int8Array.prototype
+) as object;
+/** The kind's name, as `'Float64Array'`, or undefined for any other value */
+const kindOf = accessor(Symbol.toStringTag) as (
+    this: unknown
+) => string | undefined;
+const bufferOf = accessor('buffer') as (this: unknown) => ArrayBufferLike;
+const byteOffsetGetter = accessor('byteOffset') as (this: unknown) => number;
+const lengthGetter = accessor('length') as (this: unknown) => number;
+
+function accessor(key: PropertyKey): (this: unknown) => unknown {
+    const descriptor = Object.getOwnPropertyDescriptor(
+        TYPED_ARRAY_PROTOTYPE,
+        key
+    );
+    // oxlint-disable-next-line typescript/unbound-method -- the callers call the getter on the typed array that they pass as `this`
+    return descriptor?.get as (this: unknown) => unknown;
+}
+
+/**
+ * The constructors of each kind, by name. `set()` converts the elements of a
+ * BigInt64Array as it would have before the grow: it throws a TypeError.
+ */
+type ViewConstructor = new (
+    buffer: ArrayBuffer,
+    byteOffset: number,
+    length: number
+) => ArrayLike<number>;
+const TYPED_ARRAYS = new Map<string, ViewConstructor>(
+    [
+        Int8Array,
+        Uint8Array,
+        Uint8ClampedArray,
+        Int16Array,
+        Uint16Array,
+        Int32Array,
+        Uint32Array,
+        Float16Array,
+        Float32Array,
+        Float64Array,
+        BigInt64Array,
+        BigUint64Array
+    ].map(View => [View.name, View as unknown as ViewConstructor])
+);

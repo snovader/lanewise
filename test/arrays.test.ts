@@ -17,6 +17,9 @@ import { simd } from './instance.ts';
 // An instance whose arrays the programs of `simd` reject
 const other = await Lanewise.load();
 
+// The element types, which the tests of copies of linear memory each name
+const DTYPES: DType[] = ['f64', 'f32', 'i32'];
+
 describe('arrays', () => {
     it('copies values in and out', () => {
         using a = simd.from([1, 2.5, -0]);
@@ -146,6 +149,110 @@ describe('arrays', () => {
             expectSameElements(array.toArray(), new TYPED_ARRAYS[type](length));
         }
     );
+});
+
+describe('copies of views of linear memory', () => {
+    for (const grow of [true, false]) {
+        for (const from of DTYPES) {
+            for (const to of [undefined, conversionOf(from)]) {
+                const title = `copies a subarray of an ${from} view${to == null ? '' : ` to ${to}`}, ${grow ? 'growing' : 'without growing'} the memory`;
+                it(title, async () => {
+                    await expectCopyOfOwnView(from, to, grow);
+                });
+            }
+        }
+    }
+
+    it("copies a subclass's view of its own memory after a grow from its real offset, without calling its byteOffset getter", async () => {
+        const instance = await Lanewise.load();
+        const length = MiB;
+        let reads = 0;
+        class Shifted extends Float64Array {
+            override get byteOffset(): number {
+                reads++;
+                return super.byteOffset + BYTES.f64;
+            }
+        }
+        using array = instance.f64(length + 2);
+        array.view().set(SPECIAL);
+        const memory = array.view().buffer as ArrayBuffer;
+        const source = new Shifted(memory, array.pointer + 16, length);
+        const reference = source.slice();
+        const bytesBefore = source.buffer.byteLength;
+        reads = 0;
+
+        using copy = instance.from(source);
+
+        expect(array.view().buffer.byteLength).toBeGreaterThan(bytesBefore);
+        expect(reads).toBe(0);
+        expectSameElements(copy.view(), reference);
+    });
+
+    for (const grow of [true, false]) {
+        const when = grow ? 'after a grow' : 'without one';
+
+        it(`copies a view's own elements ${when}, though its length property says one more`, async () => {
+            const instance = await Lanewise.load();
+            const length = grow ? MiB : 16;
+            using array = instance.f64(length + 2);
+            array.view().set(SPECIAL);
+            const source = array.view().subarray(1, length + 1);
+            const reference = source.slice();
+            Object.defineProperty(source, 'length', { value: length + 1 });
+            const bytesBefore = source.buffer.byteLength;
+
+            using copy = instance.from(source);
+
+            expect(array.view().buffer.byteLength > bytesBefore).toBe(grow);
+            expect(copy).toHaveLength(length + 1);
+            expectSameElements(copy.view().subarray(0, length), reference);
+        });
+
+        it(`throws a RangeError ${when} for a view whose length property says one fewer`, async () => {
+            const instance = await Lanewise.load();
+            const length = grow ? MiB : 16;
+            using array = instance.f64(length + 2);
+            const source = array.view().subarray(1, length + 1);
+            Object.defineProperty(source, 'length', { value: length - 1 });
+            const bytesBefore = source.buffer.byteLength;
+
+            expect(() => instance.from(source)).toThrow(RangeError);
+            expect(array.view().buffer.byteLength > bytesBefore).toBe(grow);
+        });
+    }
+
+    it("copies a view after a grow, though its memory's buffer has a byteLength getter of its own that throws", async () => {
+        const instance = await Lanewise.load();
+        const length = MiB;
+        using array = instance.f64(length + 2);
+        array.view().set(SPECIAL);
+        const source = array.view().subarray(1, length + 1);
+        const reference = source.slice();
+        const bytesBefore = source.buffer.byteLength;
+        Object.defineProperty(source.buffer, 'byteLength', {
+            get(): never {
+                throw new Error('byteLength was read');
+            }
+        });
+
+        using copy = instance.from(source);
+
+        expect(array.view().buffer.byteLength).toBeGreaterThan(bytesBefore);
+        expectSameElements(copy.view(), reference);
+    });
+
+    it('copies empty inputs, of linear memory and of JS', () => {
+        using array = simd.f64(4);
+        using own = simd.from(array.view().subarray(2, 2), 'i32');
+        using typed = simd.from(new Float32Array(0));
+        using plain = simd.from([]);
+
+        expect([own.dtype, typed.dtype, plain.dtype]).toStrictEqual(['i32', 'f32', 'f64']);
+        expect([own.length, typed.length, plain.length]).toStrictEqual([0, 0, 0]);
+        expect([own.view(), typed.view(), plain.view()].map(view => view.length)).toStrictEqual([
+            0, 0, 0
+        ]);
+    });
 });
 
 describe('errors', () => {
@@ -289,6 +396,65 @@ describe('errors', () => {
 });
 
 const TYPED_ARRAYS = { f64: Float64Array, f32: Float32Array, i32: Int32Array } as const;
+
+const BYTES: Record<DType, number> = { f64: 8, f32: 4, i32: 4 };
+const MiB = 1024 * 1024;
+
+/**
+ * Elements that a copy keeps bit for bit, as each type stores them: signed
+ * zeros, NaN, infinities, a subnormal, and the int32 extremes
+ */
+const SPECIAL = [
+    -0,
+    0,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    5e-324,
+    1.5,
+    -2.5,
+    2 ** 31 - 1,
+    -(2 ** 31)
+];
+
+/** Another element type, for a copy that converts */
+function conversionOf(type: DType): DType {
+    return DTYPES[(DTYPES.indexOf(type) + 1) % DTYPES.length];
+}
+
+/**
+ * Copies a subarray of an array's view, 3 elements in, on a fresh instance:
+ * of 8 MiB, which the memory can't hold twice, or of 64 elements, which it
+ * can. Expects the copy to have converted each element as a typed array of
+ * its type would, and the source to hold what it held, through a new view.
+ */
+async function expectCopyOfOwnView(
+    from: DType,
+    to: DType | undefined,
+    grow: boolean
+): Promise<void> {
+    const instance = await Lanewise.load();
+    const length = grow ? (8 * MiB) / BYTES[from] : 64;
+    using array = instance[from](length + 6);
+    const view = array.view();
+    for (let i = 0; i < view.length; i++) {
+        view[i] = SPECIAL[i % SPECIAL.length];
+    }
+    const source = view.subarray(3, 3 + length);
+    const reference = source.slice();
+    const expected = new TYPED_ARRAYS[to ?? from](length);
+    expected.set(reference);
+    const bytesBefore = source.buffer.byteLength;
+
+    using copy = to == null ? instance.from(source) : instance.from(source, to);
+
+    expect(copy.dtype).toBe(to ?? from);
+    expect(array.view().buffer.byteLength > bytesBefore).toBe(grow);
+    // Growth detached the view that was passed in
+    expect(source).toHaveLength(grow ? 0 : length);
+    expectSameElements(copy.view(), expected);
+    expectSameElements(array.view().subarray(3, 3 + length), reference);
+}
 
 /**
  * Leaves memory that the next array of `length` elements of `type` is likely

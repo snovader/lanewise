@@ -550,12 +550,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@snovader/benk@npm:^0.1.0":
-  version: 0.1.0
-  resolution: "@snovader/benk@npm:0.1.0"
+"@snovader/benk@npm:^0.2.0":
+  version: 0.2.0
+  resolution: "@snovader/benk@npm:0.2.0"
   bin:
-    benk-d8: ./dist/benk-d8.js
-  checksum: 10c0/929dba9288d962f38dd0e3c132d86e614bcdb85bba4f7f6b3f301c5bf86286bd9bb4bb8758401ba74daf3143edacf29a04991b3ab432ad7a4eb8ce00b5dbb82b
+    benk-d8: dist/benk-d8.js
+  checksum: 10c0/ef31a3c0bf7ddb3795abb708d75e884627f843bb9e0ca87ffe8abbbb35aad0f2363e01a6b950631457dd6cca6247a178a99a1038ba4ed535c938194321b922d7
   languageName: node
   linkType: hard
 
@@ -606,58 +606,58 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@tsrs/darwin-arm64@npm:7.1.0-rc.4":
-  version: 7.1.0-rc.4
-  resolution: "@tsrs/darwin-arm64@npm:7.1.0-rc.4"
+"@tsrs/darwin-arm64@npm:7.1.0-rc.5":
+  version: 7.1.0-rc.5
+  resolution: "@tsrs/darwin-arm64@npm:7.1.0-rc.5"
   conditions: os=darwin & cpu=arm64
   languageName: node
   linkType: hard
 
-"@tsrs/darwin-x64@npm:7.1.0-rc.4":
-  version: 7.1.0-rc.4
-  resolution: "@tsrs/darwin-x64@npm:7.1.0-rc.4"
+"@tsrs/darwin-x64@npm:7.1.0-rc.5":
+  version: 7.1.0-rc.5
+  resolution: "@tsrs/darwin-x64@npm:7.1.0-rc.5"
   conditions: os=darwin & cpu=x64
   languageName: node
   linkType: hard
 
-"@tsrs/linux-arm64-gnu@npm:7.1.0-rc.4":
-  version: 7.1.0-rc.4
-  resolution: "@tsrs/linux-arm64-gnu@npm:7.1.0-rc.4"
+"@tsrs/linux-arm64-gnu@npm:7.1.0-rc.5":
+  version: 7.1.0-rc.5
+  resolution: "@tsrs/linux-arm64-gnu@npm:7.1.0-rc.5"
   conditions: os=linux & cpu=arm64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@tsrs/linux-arm64-musl@npm:7.1.0-rc.4":
-  version: 7.1.0-rc.4
-  resolution: "@tsrs/linux-arm64-musl@npm:7.1.0-rc.4"
+"@tsrs/linux-arm64-musl@npm:7.1.0-rc.5":
+  version: 7.1.0-rc.5
+  resolution: "@tsrs/linux-arm64-musl@npm:7.1.0-rc.5"
   conditions: os=linux & cpu=arm64 & libc=musl
   languageName: node
   linkType: hard
 
-"@tsrs/linux-x64-gnu@npm:7.1.0-rc.4":
-  version: 7.1.0-rc.4
-  resolution: "@tsrs/linux-x64-gnu@npm:7.1.0-rc.4"
+"@tsrs/linux-x64-gnu@npm:7.1.0-rc.5":
+  version: 7.1.0-rc.5
+  resolution: "@tsrs/linux-x64-gnu@npm:7.1.0-rc.5"
   conditions: os=linux & cpu=x64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@tsrs/linux-x64-musl@npm:7.1.0-rc.4":
-  version: 7.1.0-rc.4
-  resolution: "@tsrs/linux-x64-musl@npm:7.1.0-rc.4"
+"@tsrs/linux-x64-musl@npm:7.1.0-rc.5":
+  version: 7.1.0-rc.5
+  resolution: "@tsrs/linux-x64-musl@npm:7.1.0-rc.5"
   conditions: os=linux & cpu=x64 & libc=musl
   languageName: node
   linkType: hard
 
-"@tsrs/win32-arm64@npm:7.1.0-rc.4":
-  version: 7.1.0-rc.4
-  resolution: "@tsrs/win32-arm64@npm:7.1.0-rc.4"
+"@tsrs/win32-arm64@npm:7.1.0-rc.5":
+  version: 7.1.0-rc.5
+  resolution: "@tsrs/win32-arm64@npm:7.1.0-rc.5"
   conditions: os=win32 & cpu=arm64
   languageName: node
   linkType: hard
 
-"@tsrs/win32-x64@npm:7.1.0-rc.4":
-  version: 7.1.0-rc.4
-  resolution: "@tsrs/win32-x64@npm:7.1.0-rc.4"
+"@tsrs/win32-x64@npm:7.1.0-rc.5":
+  version: 7.1.0-rc.5
+  resolution: "@tsrs/win32-x64@npm:7.1.0-rc.5"
   conditions: os=win32 & cpu=x64
   languageName: node
   linkType: hard
@@ -932,7 +932,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "lanewise@workspace:."
   dependencies:
-    "@snovader/benk": "npm:^0.1.0"
+    "@snovader/benk": "npm:^0.2.0"
     "@snovader/node-hooks": "npm:^0.4.0"
     "@snovader/oxc-config": "npm:^0.6.0"
     "@snovader/tsconfig": "npm:^0.2.0"
@@ -942,7 +942,7 @@ __metadata:
     oxfmt: "npm:^0.83.0"
     oxlint: "npm:^1.98.0"
     rolldown: "npm:^1.5.0"
-    tsrs: "npm:^7.1.0-rc.4"
+    tsrs: "npm:^7.1.0-rc.5"
     typescript: "npm:^7.0.2"
   languageName: unknown
   linkType: soft
@@ -1251,18 +1251,18 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tsrs@npm:^7.1.0-rc.4":
-  version: 7.1.0-rc.4
-  resolution: "tsrs@npm:7.1.0-rc.4"
+"tsrs@npm:^7.1.0-rc.5":
+  version: 7.1.0-rc.5
+  resolution: "tsrs@npm:7.1.0-rc.5"
   dependencies:
-    "@tsrs/darwin-arm64": "npm:7.1.0-rc.4"
-    "@tsrs/darwin-x64": "npm:7.1.0-rc.4"
-    "@tsrs/linux-arm64-gnu": "npm:7.1.0-rc.4"
-    "@tsrs/linux-arm64-musl": "npm:7.1.0-rc.4"
-    "@tsrs/linux-x64-gnu": "npm:7.1.0-rc.4"
-    "@tsrs/linux-x64-musl": "npm:7.1.0-rc.4"
-    "@tsrs/win32-arm64": "npm:7.1.0-rc.4"
-    "@tsrs/win32-x64": "npm:7.1.0-rc.4"
+    "@tsrs/darwin-arm64": "npm:7.1.0-rc.5"
+    "@tsrs/darwin-x64": "npm:7.1.0-rc.5"
+    "@tsrs/linux-arm64-gnu": "npm:7.1.0-rc.5"
+    "@tsrs/linux-arm64-musl": "npm:7.1.0-rc.5"
+    "@tsrs/linux-x64-gnu": "npm:7.1.0-rc.5"
+    "@tsrs/linux-x64-musl": "npm:7.1.0-rc.5"
+    "@tsrs/win32-arm64": "npm:7.1.0-rc.5"
+    "@tsrs/win32-x64": "npm:7.1.0-rc.5"
   dependenciesMeta:
     "@tsrs/darwin-arm64":
       optional: true
@@ -1283,7 +1283,7 @@ __metadata:
   bin:
     tsrs: ./bin/tsrs
     tsrs-lint: ./bin/tsrs-lint
-  checksum: 10c0/44f057b50d69305cda077ec3de7f117bff7824a27bbbfd7ec29d759355fb087d46afcc76793313d35c031a527421479f0e6c775b92eb3918a6a3ed591cc3b3b1
+  checksum: 10c0/94d771e13075438ee469c4dc4bbc91072be0d69d06aa3717a513dda25ca73e8b460103447ca59e721e4839a9e445d4e1ce7813730bdda806d7936d2a03351523
   languageName: node
   linkType: hard
 

@@ -53,7 +53,7 @@
     "typecheck": "tsrs -p . --fast"
   },
   "devDependencies": {
-    "@snovader/benk": "^0.1.0",
+    "@snovader/benk": "^0.2.0",
     "@snovader/node-hooks": "^0.4.0",
     "@snovader/oxc-config": "^0.6.0",
     "@snovader/tsconfig": "^0.2.0",
@@ -63,7 +63,7 @@
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
     "rolldown": "^1.5.0",
-    "tsrs": "^7.1.0-rc.4",
+    "tsrs": "^7.1.0-rc.5",
     "typescript": "^7.0.2"
   },
   "packageManager": "yarn@4.18.1"

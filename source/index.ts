@@ -158,13 +158,15 @@ export class Lanewise {
      * `simd.compile((a, b, c) => a.mul(b).add(c))` or
      * `simd.compile((a, b) => a.mul(b).sum())`.
      *
-     * The callback runs once, on symbolic inputs. Results are bit-identical
-     * to evaluating the same JS operations per element (for `f32`, with every
-     * intermediate rounded by `Math.fround`, and for `i32` wrapped by `| 0`),
-     * except that float sums accumulate per vector lane. An operation that
-     * the element type doesn't have throws a TypeError, and an `i32` constant
-     * that isn't an integer from −2^31 to 2^32 − 1 a RangeError, as does one
-     * of `min` or `max` from 2^31 to 2^32 − 1, which JS compares unwrapped.
+     * The callback runs once, on symbolic inputs. Element-wise results match
+     * the same JS operations under `Object.is`. The bit pattern of a NaN result
+     * is unspecified. Each intermediate is rounded by `Math.fround` for `f32`
+     * and wrapped by `| 0` for `i32`. Float sums accumulate per vector lane.
+     *
+     * An operation that the element type doesn't have throws a TypeError.
+     * An `i32` constant must be an integer from −2^31 to 2^32 − 1, or for
+     * `min` and `max` from −2^31 to 2^31 − 1 since JS compares it unwrapped.
+     * A constant outside that range throws a RangeError.
      */
     compile<R extends Expr | Reduction, D extends DType = 'f64'>(
         build: Build<R>,

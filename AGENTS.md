@@ -64,12 +64,12 @@ them: the author does.
 
 ## Semantics
 
-- Every result is bit-identical to the same JS operations on each element. `min`
-  and `max` follow `Math.min` and `Math.max`, `sqrt` follows `Math.sqrt`, and
-  nothing uses FMA: `mulAdd` rounds twice. For `f32`, every intermediate and
-  every constant is rounded as `Math.fround` rounds it. For `i32`, every result
-  wraps as `| 0` wraps it, and products are `Math.imul`'s. A change that alters
-  a result in any bit is a change of the contract.
+- Element-wise results must match the same JS operations under `Object.is`.
+  Every bit matters, including the sign of zero, except that all NaNs compare
+  alike. `min` and `max` follow `Math.min` and `Math.max`, `sqrt` follows
+  `Math.sqrt`, and nothing uses FMA. `mulAdd` rounds twice. For `f32`, every
+  intermediate and every constant is rounded as `Math.fround` rounds it. For
+  `i32`, every result wraps as `| 0` wraps it, and products are `Math.imul`'s.
 - Operations belong to families of element types: `div` and `sqrt` to the
   floats, the bitwise operations and shifts to the integers. `Expr`, the kernels
   and `vm_compile` each reject the other family's.
@@ -129,6 +129,10 @@ them: the author does.
   both widths: `Simd<f64, 16>` and `Simd<f64, 2>`, `Simd<f32, 32>` and
   `Simd<f32, 4>`, `Simd<i32, 32>` and `Simd<i32, 4>`. The VM reaches a family's
   instructions through `VmElement`.
+- For floats, `vector.rs` uses `float_minimum_maximum` lane by lane. LLVM
+  vectorizes those calls in the release build. When changing the nightly or
+  optimization level, check for `f32x4.min`, `f32x4.max`, `f64x2.min` and
+  `f64x2.max` as in `results/float-min-max.txt`.
 - `crates/core` is tested natively, with `cargo test`, and compiles to
   `wasm32-unknown-unknown` with `simd128`. `crates/wasm` exports `extern "C"`
   functions over linear-memory offsets, without wasm-bindgen, and keeps no logic

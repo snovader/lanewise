@@ -1,0 +1,92 @@
+Floating-point min and max on an Apple M2 Pro, macOS arm64, 2026-12-28
+Node v26.15.0, V8 14.6.202.34-node.58, nightly-2026-12-07 (d25cb0721)
+
+Base is 358d401. Head uses minimum and maximum in array::from_fn for
+f32 and f64. Both were built with yarn build:wasm at opt-level 3.
+
+                                    base       head
+WASM bytes                       127,377    127,593
+gzip bytes (level 9, no name)     24,129     23,350
+f32x4.min and f32x4.max, each          0         22
+f64x2.min and f64x2.max, each          0         24
+v128.bitselect                       176          0
+
+To check that LLVM still vectorizes these operations after a toolchain change,
+build the release module and look for all four SIMD instructions. The counts
+can change. This run used llvm-objdump 23.1.8.
+
+    llvm-objdump -d --no-show-raw-insn dist/lanewise.wasm |
+        grep -Eo 'f(32x4|64x2)[.](min|max)' | sort | uniq -c
+
+Steady calls
+
+yarn bench:builds --processes 4 --rounds 25 --no-heap with a temporary group
+file in each checkout. Each group used four inputSets in turn at the default
+wide limit. The f32 groups rounded the inputs to Float32Array first. Each
+variant was checked against Math.min and Math.max before timing. The kernels
+ran separately. The compiled expression was (a, b, c) => a.min(b).max(c).
+
+Each process interleaved base, head and a copy of base, with 40 warm-up
+rounds and 30 timed rounds of 5 ms each per variant. Two processes loaded
+base first and two loaded head first. These are benk's median ratios of
+head time to base time across processes. Lower is faster. The timings
+cover finite inputs on this machine and version of Node.
+
+type  elements    round       min     max    compiled
+f32          1    fastest    1.00    0.99      0.99
+f32         31    fastest    0.45    0.45      0.39
+f32        256    fastest    0.46    0.46      0.41
+f32      4,096    median     0.57    0.57      0.47
+f32     65,536    median     0.51    0.50      0.49
+f64          1    fastest    1.00    1.00      0.99
+f64         31    fastest    0.65    0.61      0.52
+f64        256    fastest    0.38    0.37      0.34
+f64      4,096    median     0.55    0.55      0.46
+f64     65,536    median     0.50    0.50      0.46
+
+First calls
+
+yarn bench:cold-start --runs 50 with both checkouts, then with their order
+reversed. The figures are medians in µs, each from 50 fresh processes.
+For the first three rows a temporary copy of the benchmark ran min then max
+in place of the two float programs and min in place of the add kernel.
+The last two rows use the original benchmark. V8 compiles a whole WASM
+function on first use, including operations the call doesn't run.
+
+                                  base first       head first
+                                  base   head      base   head
+min then max, 16 f64               337    330       334    338
+min then max, 8,192 f64, narrow    237    241       243    242
+min kernel, 16 f64                 136    141       137    142
+a * b + c, 8,192 f64, narrow       209    215       202    219
+add kernel, 16 f64                 138    142       135    142
+
+The first f64 min kernel call cost an extra 5 µs in both orders. The first
+narrow run of a * b + c took 6 to 17 µs longer. Its second run took 16.0
+to 16.1 µs in both builds. For narrow min then max, the second run took
+24.4 µs in base and 17.5 µs in head in both orders.
+
+NaN results in JavaScript
+
+In one Node process the same operands gave two different NaN bit patterns
+at index 0. Both results compare equal under Object.is. This also happened
+with Math.max in place of Math.min. The JavaScriptCore shell on macOS 27.0.1
+gave only 7ff8000000000000 for both. The particular bits can vary by engine
+and run. This probe uses only JS.
+
+    const a = new Float64Array(4096);
+    const b = new Float64Array(4096);
+    new BigUint64Array(a.buffer).fill(0x7ff8000000000142n);
+    new BigUint64Array(b.buffer).fill(0xfff8000000000042n);
+    function minimum() {
+        return a.map((v, i) => Math.min(v, b[i]));
+    }
+    const seen = new Set();
+    for (let round = 0; round < 100; round++) {
+        const values = minimum();
+        if (!Number.isNaN(values[0])) throw new Error('expected NaN');
+        seen.add(new BigUint64Array(values.buffer)[0].toString(16));
+    }
+    console.log(process.version, [...seen]);
+
+    v26.15.0 [ '7ff8000000000142', 'fff8000000000042' ]

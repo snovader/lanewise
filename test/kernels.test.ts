@@ -3,7 +3,7 @@ import { fc, it } from 'hypotes/fast-check';
 import type { DType, SimdArray } from 'lanewise';
 import { dtype, inputArrays, operationsOf, wideLimit } from './arbitraries.ts';
 import { expectSameElements } from './expectations.ts';
-import { simd, DEFAULT_WIDE_LIMIT } from './instance.ts';
+import { simd, DEFAULT_WIDE_LIMIT, WIDE_LIMITS } from './instance.ts';
 import { evaluate } from './reference.ts';
 
 afterEach(() => {
@@ -34,7 +34,7 @@ const kernelCase = fc
     );
 
 it.prop([kernelCase])(
-    'each kernel is bit-identical to the same JS operation on each element',
+    'each kernel matches the same JS operation on each element',
     ([type, limit, [as, bs, cs], count]) => {
         simd.setWideLimitBytes(limit);
         using a = simd.from(as, type);
@@ -75,16 +75,27 @@ it.prop([kernelCase])(
     }
 );
 
-it('min and max follow Math.min and Math.max for zeros and NaN', () => {
-    using a = simd.from([0, -0, Number.NaN, 1, -0]);
-    using b = simd.from([-0, 0, 1, Number.NaN, -0]);
-    using out = simd.f64(5);
+it('min and max follow Math.min and Math.max for signed zeros, NaNs and infinities', () => {
+    // All 49 pairs exercise whole vectors and a tail at both widths.
+    const values = [0, -0, Number.NaN, -1, 1, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY];
+    const xs = values.flatMap(x => values.map(() => x));
+    const ys = values.flatMap(() => values);
+    const min = xs.map((x, i) => Math.min(x, ys[i]));
+    const max = xs.map((x, i) => Math.max(x, ys[i]));
 
-    simd.min(out, a, b);
-    expectSameElements(out.view(), [-0, -0, Number.NaN, Number.NaN, -0]);
+    for (const type of ['f32', 'f64'] as const) {
+        using a = simd.from(xs, type);
+        using b = simd.from(ys, type);
+        using out = simd[type](xs.length);
 
-    simd.max(out, a, b);
-    expectSameElements(out.view(), [0, 0, Number.NaN, Number.NaN, -0]);
+        for (const limit of WIDE_LIMITS) {
+            simd.setWideLimitBytes(limit);
+            simd.min(out, a, b);
+            expectSameElements(out.view(), min);
+            simd.max(out, a, b);
+            expectSameElements(out.view(), max);
+        }
+    }
 });
 
 describe('i32 kernels', () => {

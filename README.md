@@ -32,12 +32,13 @@ alpha.run(simd.i32(2), pixels); // wraps like (Math.imul(p >>> 24, 3) + 1) | 0
 
 ## Semantics
 
-- **Bit-identical to JS operations.** Every operation rounds like the same JS
-  operation on numbers: `min` and `max` follow `Math.min` and `Math.max` (NaN if
-  either operand is NaN, and −0 < +0), `sqrt` follows `Math.sqrt`, and nothing
-  uses FMA. `mulAdd(b, c)` is `x * b + c`, rounded twice. For `f32` arrays,
-  every intermediate result is rounded as if by `Math.fround`, and so is every
-  constant.
+- **Element-wise results match JS under `Object.is`.** This distinguishes −0
+  from +0 and treats all NaNs as equal. The bit pattern of a NaN result is
+  unspecified. Like `Math.min` and `Math.max`, `min` and `max` return NaN if
+  either operand is NaN and order −0 before +0. `sqrt` follows `Math.sqrt`.
+  Nothing uses FMA. `mulAdd(b, c)` is `x * b + c`, rounded twice. For `f32`
+  arrays, every intermediate result and constant is rounded as if by
+  `Math.fround`.
 - **`i32` wraps.** Every operation gives what the JS expression gives on int32
   values: `add` is `(a + b) | 0`, `sub` `(a - b) | 0`, `mul` `Math.imul(a, b)`,
   `neg` `-a | 0` and `abs` `Math.abs(a) | 0`, so the minimum negates to itself.

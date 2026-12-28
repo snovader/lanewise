@@ -22,8 +22,8 @@ pub enum Binary {
     Max,
 }
 
-/// Three-operand operations with two roundings, bit-identical to the JS
-/// expressions `a * b + c` and `a * b - c`, or for integers to
+/// Three-operand operations with two roundings, matching the JS
+/// expressions `a * b + c` and `a * b - c`, or for integers
 /// `(Math.imul(a, b) + c) | 0` and `(Math.imul(a, b) - c) | 0`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ternary {

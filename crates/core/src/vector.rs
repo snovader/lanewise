@@ -2,9 +2,9 @@
 //! semantics wherever IEEE 754 or the integer width leaves a choice.
 
 use core::ops::{Add, BitAnd, BitOr, BitXor, Div, Mul, Neg, Not, Sub};
-use std::simd::cmp::{SimdOrd, SimdPartialEq, SimdPartialOrd};
+use std::simd::cmp::SimdOrd;
 use std::simd::num::{SimdFloat, SimdInt, SimdUint};
-use std::simd::{Select, Simd, SimdElement, StdFloat};
+use std::simd::{Simd, SimdElement, StdFloat};
 
 /// The element types, as a program's header names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,8 +121,8 @@ impl Element for i32 {
 /// The operations on `Simd<T, N>` that kernels compose, for every element
 /// type.
 ///
-/// Every operation gives exactly what the corresponding JS operation gives on
-/// numbers of the element type. For floats, that is `+ - *`, `Math.min` and
+/// Each operation matches the corresponding JS operation on numbers of
+/// the element type. For floats, that is `+ - *`, `Math.min` and
 /// `Math.max` (NaN if either operand is NaN, and −0 < +0), unary minus and
 /// `Math.abs`. For integers, every operation wraps, as `| 0` and `Math.imul`
 /// do: the absolute value and the negation of the minimum are the minimum.
@@ -210,23 +210,16 @@ macro_rules! impl_float_vector {
                 SimdFloat::abs(self)
             }
 
+            // minimum and maximum propagate NaNs and order −0 before +0.
+            // simd_min and simd_max can ignore a NaN or return either zero.
             #[inline(always)]
             fn js_min(self, other: Self) -> Self {
-                // simd_min is IEEE minNum (ignores NaN, either zero): build
-                // JS semantics. Equal operands differ only for ±0, where OR
-                // of the bits picks −0; NaN operands propagate through +.
-                let picked = self.simd_lt(other).select(self, other);
-                let zeros = Self::from_bits(self.to_bits() | other.to_bits());
-                let picked = self.simd_eq(other).select(zeros, picked);
-                (self.is_nan() | other.is_nan()).select(self + other, picked)
+                Self::from_array(std::array::from_fn(|i| self[i].minimum(other[i])))
             }
 
             #[inline(always)]
             fn js_max(self, other: Self) -> Self {
-                let picked = self.simd_gt(other).select(self, other);
-                let zeros = Self::from_bits(self.to_bits() & other.to_bits());
-                let picked = self.simd_eq(other).select(zeros, picked);
-                (self.is_nan() | other.is_nan()).select(self + other, picked)
+                Self::from_array(std::array::from_fn(|i| self[i].maximum(other[i])))
             }
 
             #[inline(always)]

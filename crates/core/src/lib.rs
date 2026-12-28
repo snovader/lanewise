@@ -1,7 +1,7 @@
 //! Array kernels written once against `std::simd`, and a chunked bytecode VM
-//! that composes them. Every element-wise result is bit-identical to the
-//! same computation on JS numbers of the element type.
-#![feature(portable_simd)]
+//! that composes them. Element-wise results match the corresponding JS
+//! operations under `Object.is`. The bit pattern of a NaN result is unspecified.
+#![feature(float_minimum_maximum, portable_simd)]
 
 pub mod kernels;
 pub mod memory;

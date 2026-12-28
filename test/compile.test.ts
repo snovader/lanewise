@@ -21,7 +21,7 @@ function arraysOf<D extends DType>(
 
 describe('compiled expressions', () => {
     it.prop([expressionCase, block, wideLimit], { numRuns: 300 })(
-        'are bit-identical to the same JS operations on each element',
+        'match the same JS operations on each element',
         ({ dtype: type, recipe, arrays }, blockSize, limit) => {
             simd.setWideLimitBytes(limit);
             using stack = new DisposableStack();

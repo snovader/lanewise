@@ -117,7 +117,11 @@ mod f32_scalar {
 const UNARY: [Unary; 2] = [Unary::Neg, Unary::Abs];
 const BINARY: [Binary; 5] = [Binary::Add, Binary::Sub, Binary::Mul, Binary::Min, Binary::Max];
 const TERNARY: [Ternary; 2] = [Ternary::MulAdd, Ternary::MulSub];
-const LENGTHS: [usize; 8] = [0, 1, 3, 16, 31, 64, 100, 1027];
+
+fn test_lengths() -> impl Iterator<Item = usize> {
+    // Two 32-lane vectors cover every tail length, both alone and after a full vector.
+    (0..=64).chain([100, 1027])
+}
 
 macro_rules! element_tests {
     ($name:ident, $t:ident, $scalar:ident) => {
@@ -137,7 +141,7 @@ macro_rules! element_tests {
             }
 
             fn elementwise<V: FloatVector<$t>>(width: &str) {
-                for len in LENGTHS {
+                for len in test_lengths() {
                     let [a, b, c] = inputs(len);
                     let mut out = vec![0.0 as $t; len];
                     for op in UNARY {
@@ -224,7 +228,7 @@ macro_rules! element_tests {
             #[test]
             fn vm_matches_scalar_for_every_block_size() {
                 let program = Program::new(&program()).unwrap();
-                for len in LENGTHS {
+                for len in test_lengths() {
                     for block in [0, 1, 8, 100, 1024, MAX_BLOCK + 1, u32::MAX as usize, usize::MAX] {
                         let [a, b, c] = inputs(len);
                         let mut out = vec![<$t>::NAN; len];
@@ -416,7 +420,7 @@ mod i32_tests {
     }
 
     fn elementwise<V: IntVector<i32>>(width: &str) {
-        for len in LENGTHS {
+        for len in test_lengths() {
             let [a, b, c] = inputs(len);
             let mut out = vec![0; len];
             let (o, a_, b_, c_) = (out.as_mut_ptr(), a.as_ptr(), b.as_ptr(), c.as_ptr());
@@ -527,7 +531,7 @@ mod i32_tests {
     #[test]
     fn vm_matches_scalar_for_every_block_size() {
         let program = Program::new(&program()).unwrap();
-        for len in LENGTHS.into_iter().chain([10_000]) {
+        for len in test_lengths().chain([10_000]) {
             for block in [0, 1, 8, 100, 1024, MAX_BLOCK + 1, usize::MAX] {
                 let [a, b, c] = inputs(len);
                 let mut out = vec![0; len];

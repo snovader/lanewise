@@ -1,0 +1,88 @@
+Map tails on an Apple M2 Pro, macOS 27.0.1 arm64, 2026-12-28
+Rust nightly-2026-12-07 (d25cb0721), LLVM 23.1.7, yarn build:wasm
+Node 26.15.0 (V8 14.6.202.34-node.58) and 27.0.0-alpha.0.3.0
+(V8 15.6.75.60-node.14)
+
+Base    358d401
+Tails   Base with three unroll hints and the width-specific tail count
+#30     c3aeb8c, which uses minimum and maximum on float lanes
+Both    #30 with the same tail changes
+
+Release module, bytes                 Base     Tails       #30      Both
+WASM                               127,377   100,684   127,593    98,390
+gzip (level 9, no name)             24,129    21,461    23,350    20,506
+run_with, narrow f64                 8,419     5,338     8,893     5,360
+run_with, wide f64                  10,483     9,337    10,209     8,889
+binary_f64                           6,481     4,884     6,503     4,272
+run_with, narrow f32                 8,519     6,009     8,765     5,815
+run_with, wide f32                  10,593     9,447    10,319     8,999
+binary_f32                           6,487     5,187     6,509     4,573
+
+First calls
+
+The child of benchmarks/cold-start.ts ran in 104 fresh processes per build
+and Node version. Each block ran all four builds, one at a time. We rotated
+the order and ran each order in reverse too. Each build came first 26 times.
+The VM ran a * b + c. The first call of binary_f64 ran add.
+
+Median time in µs                     Base     Tails       #30      Both
+Node 26
+  First VM run, 16 f64               290.6     266.3     294.3     265.2
+  First VM run, 16 f32               217.4     197.5     222.0     196.5
+  First VM run, 16 i32               275.1     240.2     275.7     237.4
+  First narrow VM run, 8,192 f64     205.5     140.1     217.4     139.0
+  Second narrow run                   16.2      16.1      16.1      16.0
+  First add, 16 f64                  138.1     114.3     143.5     109.4
+  Second add                           5.0       5.0       5.0       5.0
+Node 27 alpha
+  First VM run, 16 f64               297.0     274.1     294.8     268.5
+  First VM run, 16 f32               222.0     197.3     225.0     195.2
+  First VM run, 16 i32               286.7     248.9     284.9     244.5
+  First narrow VM run, 8,192 f64     205.0     143.6     212.5     140.1
+  Second narrow run                   16.0      15.8      15.8      15.8
+  First add, 16 f64                  138.6     115.3     144.7     109.5
+  Second add                           5.1       5.0       5.0       4.9
+
+V8 compiles a whole function on first use, including tails the call never
+reaches. Both f64 lengths divide evenly into vectors. The times exclude
+import and instance creation. Including those steps through the first wide
+result gave no consistent improvement across builds and Node versions.
+
+Steady calls
+
+On Node 26, yarn bench:builds interleaved the two builds and an A/A copy
+of the first in each of four processes. Each variant ran 40 warm-up rounds
+and 30 timed rounds of 5 ms. The filter for benchmarks/build-groups.ts was
+'(16|4096|65536) elements / (compiled|JS loop)$'. The ratio is benk's
+median across processes, using the fastest round for sub-microsecond calls
+and the median for longer ones. Lower is faster.
+
+                              Tails / Base            Both / #30
+Elements                   16    4,096   65,536    16    4,096   65,536
+a * b + c               1.002    1.007    1.012  0.987    1.006    1.013
+sqrt(a*a + b*b)*c - 1   0.998    1.006    1.007  1.006    1.004    1.011
+sum(a * b)              1.009    0.999    1.005  1.004    1.006    1.009
+f32 program             1.005    1.006    1.009  0.999    1.000    1.005
+i32 program             0.994    0.993    0.933  0.986    0.999    0.937
+
+Of the 24 comparisons in each pair including JS controls, benk found the
+65,536-element i32 program faster and the rest within noise. Short calls
+varied more. Two four-process checks with opposite A/A assignments suggested
+a possible 1–2 ns cost for in-place min at 23 f64 elements on #30. Both
+were inconclusive. The same call on Base and Tails had a ratio of 1.000.
+
+Why the loop bounds differ
+
+In #30's narrow f64 run_with, LLVM emitted a second SIMD loop for min when
+at least four elements remained. At most one can remain. The unroll hint
+alone reduced the scalar f64.min sites from three to one. Giving LLVM the
+remainder also removed the extra vector loop. Check the release code with
+llvm-objdump -d --no-show-raw-insn dist/lanewise.wasm after changing LLVM.
+
+A wide f64 tail can have 15 elements. Giving LLVM the remainder at both
+widths removed a useful f64x2.min loop there. Compared with #30, that
+alternative slowed 15-element min and add by 14% and 15% on Node 26 and
+by 28% and 26% on Node 27 alpha, respectively. These were separate
+bench:builds groups for the two kernels with four rotating input sets,
+three processes and 3 ms rounds. Keeping len - i for wide vectors retains
+that loop on this nightly.

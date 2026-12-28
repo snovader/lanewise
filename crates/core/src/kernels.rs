@@ -9,6 +9,18 @@
 
 use crate::vector::{Element, Vector};
 
+// After the full vectors, len - i equals len % V::LANES. The remainder
+// tells LLVM that a narrow tail cannot fill another v128. A wide tail can
+// fill several, so keep the loop that LLVM vectorizes for len - i.
+#[inline(always)]
+fn tail_len<T: Element, V: Vector<T>>(len: usize, i: usize) -> usize {
+    if V::LANES == T::Narrow::LANES {
+        len % V::LANES
+    } else {
+        len - i
+    }
+}
+
 /// `out[i] = f(a[i])`.
 ///
 /// # Safety
@@ -16,12 +28,15 @@ use crate::vector::{Element, Vector};
 #[inline(always)]
 pub unsafe fn map1<T: Element, V: Vector<T>>(out: *mut T, a: *const T, len: usize, f: impl Fn(V) -> V) {
     let mut i = 0;
+    // SAFETY: Each vector fits in len and the tail covers exactly i..len.
+    // Each load precedes the store to the same position if out aliases a.
     unsafe {
         while i + V::LANES <= len {
             f(V::load(a.add(i))).store(out.add(i));
             i += V::LANES;
         }
-        while i < len {
+        #[rustc_unroll(never)]
+        for _ in 0..tail_len::<T, V>(len, i) {
             *out.add(i) = f(V::splat(*a.add(i))).first();
             i += 1;
         }
@@ -35,12 +50,15 @@ pub unsafe fn map1<T: Element, V: Vector<T>>(out: *mut T, a: *const T, len: usiz
 #[inline(always)]
 pub unsafe fn map2<T: Element, V: Vector<T>>(out: *mut T, a: *const T, b: *const T, len: usize, f: impl Fn(V, V) -> V) {
     let mut i = 0;
+    // SAFETY: Each vector fits in len and the tail covers exactly i..len.
+    // Both inputs are read before a store can overwrite either one.
     unsafe {
         while i + V::LANES <= len {
             f(V::load(a.add(i)), V::load(b.add(i))).store(out.add(i));
             i += V::LANES;
         }
-        while i < len {
+        #[rustc_unroll(never)]
+        for _ in 0..tail_len::<T, V>(len, i) {
             *out.add(i) = f(V::splat(*a.add(i)), V::splat(*b.add(i))).first();
             i += 1;
         }
@@ -61,12 +79,15 @@ pub unsafe fn map3<T: Element, V: Vector<T>>(
     f: impl Fn(V, V, V) -> V,
 ) {
     let mut i = 0;
+    // SAFETY: Each vector fits in len and the tail covers exactly i..len.
+    // All three inputs are read before a store can overwrite one of them.
     unsafe {
         while i + V::LANES <= len {
             f(V::load(a.add(i)), V::load(b.add(i)), V::load(c.add(i))).store(out.add(i));
             i += V::LANES;
         }
-        while i < len {
+        #[rustc_unroll(never)]
+        for _ in 0..tail_len::<T, V>(len, i) {
             *out.add(i) = f(V::splat(*a.add(i)), V::splat(*b.add(i)), V::splat(*c.add(i))).first();
             i += 1;
         }

@@ -89,13 +89,15 @@ unsafe impl dlmalloc::Allocator for System {
         };
 
         let base = first * PAGE_BYTES;
-        let size = pages * PAGE_BYTES;
+        let mut size = pages * PAGE_BYTES;
         // A memory of 4 GiB ends at address 0 once wrapped, and no pointer may
         // wrap: leave its last bytes out, as dlmalloc's own layer does.
         if base.wrapping_add(size) == 0 {
-            return (base as *mut u8, size - 16, 0);
+            size -= 16;
         }
-        (base as *mut u8, size, 0)
+
+        // memory.grow returns a page index. The new pages belong to dlmalloc.
+        (ptr::with_exposed_provenance_mut(base), size, 0)
     }
 
     fn remap(&self, _ptr: *mut u8, _old_size: usize, _new_size: usize, _can_move: bool) -> *mut u8 {

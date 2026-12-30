@@ -6,6 +6,11 @@
 //!
 //! Scalar tails run the same vector operation on splatted values, so they
 //! round exactly like the vector body.
+//!
+//! In the map loops, `i` is the exclusive end of the next vector. Subtract
+//! one vector width on exit to recover the first scalar index. With the
+//! pinned LLVM this gives the narrow VM fewer zero assignments and smaller
+//! floating-point loops. See results/map-vector-ends.txt.
 
 use crate::vector::{Element, Vector};
 
@@ -27,14 +32,18 @@ fn tail_len<T: Element, V: Vector<T>>(len: usize, i: usize) -> usize {
 /// The pointers must be valid for `len` elements; `out` may alias `a`.
 #[inline(always)]
 pub unsafe fn map1<T: Element, V: Vector<T>>(out: *mut T, a: *const T, len: usize, f: impl Fn(V) -> V) {
-    let mut i = 0;
-    // SAFETY: Each vector fits in len and the tail covers exactly i..len.
+    let mut i = V::LANES;
+    // SAFETY: Each vector ends at or before len. The scalar tail starts
+    // at the end of the last full vector, or at zero when none fit.
     // Each load precedes the store to the same position if out aliases a.
     unsafe {
-        while i + V::LANES <= len {
-            f(V::load(a.add(i))).store(out.add(i));
+        while i <= len {
+            let start = i - V::LANES;
+            f(V::load(a.add(start))).store(out.add(start));
             i += V::LANES;
         }
+
+        i -= V::LANES;
         #[rustc_unroll(never)]
         for _ in 0..tail_len::<T, V>(len, i) {
             *out.add(i) = f(V::splat(*a.add(i))).first();
@@ -49,14 +58,18 @@ pub unsafe fn map1<T: Element, V: Vector<T>>(out: *mut T, a: *const T, len: usiz
 /// The pointers must be valid for `len` elements; `out` may alias an input.
 #[inline(always)]
 pub unsafe fn map2<T: Element, V: Vector<T>>(out: *mut T, a: *const T, b: *const T, len: usize, f: impl Fn(V, V) -> V) {
-    let mut i = 0;
-    // SAFETY: Each vector fits in len and the tail covers exactly i..len.
+    let mut i = V::LANES;
+    // SAFETY: Each vector ends at or before len. The scalar tail starts
+    // at the end of the last full vector, or at zero when none fit.
     // Both inputs are read before a store can overwrite either one.
     unsafe {
-        while i + V::LANES <= len {
-            f(V::load(a.add(i)), V::load(b.add(i))).store(out.add(i));
+        while i <= len {
+            let start = i - V::LANES;
+            f(V::load(a.add(start)), V::load(b.add(start))).store(out.add(start));
             i += V::LANES;
         }
+
+        i -= V::LANES;
         #[rustc_unroll(never)]
         for _ in 0..tail_len::<T, V>(len, i) {
             *out.add(i) = f(V::splat(*a.add(i)), V::splat(*b.add(i))).first();
@@ -78,14 +91,18 @@ pub unsafe fn map3<T: Element, V: Vector<T>>(
     len: usize,
     f: impl Fn(V, V, V) -> V,
 ) {
-    let mut i = 0;
-    // SAFETY: Each vector fits in len and the tail covers exactly i..len.
+    let mut i = V::LANES;
+    // SAFETY: Each vector ends at or before len. The scalar tail starts
+    // at the end of the last full vector, or at zero when none fit.
     // All three inputs are read before a store can overwrite one of them.
     unsafe {
-        while i + V::LANES <= len {
-            f(V::load(a.add(i)), V::load(b.add(i)), V::load(c.add(i))).store(out.add(i));
+        while i <= len {
+            let start = i - V::LANES;
+            f(V::load(a.add(start)), V::load(b.add(start)), V::load(c.add(start))).store(out.add(start));
             i += V::LANES;
         }
+
+        i -= V::LANES;
         #[rustc_unroll(never)]
         for _ in 0..tail_len::<T, V>(len, i) {
             *out.add(i) = f(V::splat(*a.add(i)), V::splat(*b.add(i)), V::splat(*c.add(i))).first();

@@ -449,7 +449,7 @@ impl Program {
     /// `results/cold-start.txt` records. Apart, a first run compiles only
     /// its own, at the cost of a call.
     #[inline(never)]
-    unsafe fn run_with<T: Element, V: Vector<T>>(
+    unsafe fn run_with<T: VmElement, V: Vector<T>>(
         &self,
         args: &[*mut T],
         len: usize,
@@ -473,7 +473,7 @@ impl Program {
         // `results/scratch-by-length.txt`.
         if !scratch.holds((acc_len + blocks * block) * size_of::<T>()) {
             // SAFETY: as this call's, the caller's guarantees.
-            return unsafe { self.run_with_room::<T, V>(args, len, requested, scratch, accs_out, family) };
+            return unsafe { self.run_with_room::<T>(args, len, requested, scratch, accs_out) };
         }
         let base = scratch.base::<T>();
 
@@ -544,14 +544,13 @@ impl Program {
     /// As [`Program::run_with`]'s.
     #[cold]
     #[inline(never)]
-    unsafe fn run_with_room<T: Element, V: Vector<T>>(
+    unsafe fn run_with_room<T: VmElement>(
         &self,
         args: &[*mut T],
         len: usize,
         requested: usize,
         scratch: &mut Scratch,
         accs_out: &mut [f64],
-        family: impl Fn(&Insn, &Registers<T>, usize),
     ) {
         let blocks = self.consts.len() + self.n_temps;
         let block = block_stride::<T>(requested, self.auto_block, len);
@@ -563,8 +562,10 @@ impl Program {
         // were. block_stride() takes `taken` as it is: it's no more than the
         // run's length rounded up to whole wide vectors.
         let block = if taken < block { taken } else { requested };
-        // SAFETY: the caller's guarantees.
-        unsafe { self.run_with::<T, V>(args, len, block, scratch, accs_out, family) }
+        // Retry through the element type so both widths share the growth path.
+        // SAFETY: the caller's guarantees still hold. The scratch layout uses
+        // whole wide vectors at either execution width.
+        unsafe { T::run_at_width(self, args, len, block, scratch, accs_out) }
     }
 }
 

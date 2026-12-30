@@ -123,6 +123,29 @@ fn test_lengths() -> impl Iterator<Item = usize> {
     (0..=64).chain([100, 1027])
 }
 
+#[test]
+fn fill_covers_only_the_requested_elements() {
+    fn check<T: Element, V: Vector<T>>() {
+        for len in test_lengths() {
+            let mut out = vec![T::from_f64(9.0); len + 2];
+            // SAFETY: the two sentinels leave len writable elements between them.
+            unsafe { crate::kernels::fill::<T, V>(out.as_mut_ptr().add(1), T::from_f64(-7.0), len) };
+            assert_eq!(out[0].to_f64(), 9.0);
+            assert!(out[1..len + 1].iter().all(|x| x.to_f64() == -7.0));
+            assert_eq!(out[len + 1].to_f64(), 9.0);
+        }
+    }
+
+    fn both_widths<T: Element>() {
+        check::<T, T::Wide>();
+        check::<T, T::Narrow>();
+    }
+
+    both_widths::<f64>();
+    both_widths::<f32>();
+    both_widths::<i32>();
+}
+
 macro_rules! element_tests {
     ($name:ident, $t:ident, $scalar:ident) => {
         mod $name {

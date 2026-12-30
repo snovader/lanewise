@@ -487,13 +487,18 @@ impl Program {
         // leaves it at most one past the buffer. new() checked that the
         // arguments, constants and temporaries fit in MAX_REGS.
         unsafe {
-            fill::<T, V>(base, T::ZERO, acc_len);
+            // The TypeScript compiler uses one accumulator for a reduction.
+            // A wide store avoids a variable-length memory.fill for those 128 bytes.
+            match self.n_accs {
+                0 => (),
+                1 => T::Wide::splat(T::ZERO).store(base),
+                _ => fill::<T, T::Wide>(base, T::ZERO, acc_len),
+            }
+
             let mut p = base.add(acc_len);
             for (k, &value) in self.consts.iter().enumerate() {
-                // Fill whole vectors to avoid a scalar tail. The stride is
-                // capped at the run's length before rounding, so at most
-                // one wide vector per constant goes unused.
-                fill::<T, V>(p, T::from_f64(value), block);
+                // Scratch blocks are whole wide vectors at either width.
+                fill::<T, T::Wide>(p, T::from_f64(value), block);
                 regs.set(self.n_args + k, p);
                 p = p.add(block);
             }

@@ -169,9 +169,15 @@ pub unsafe fn accumulate1<T: Element, V: Vector<T>>(mut acc: V, a: *const T, len
 #[inline(always)]
 pub unsafe fn fill<T: Element, V: Vector<T>>(out: *mut T, value: T, len: usize) {
     let v = V::splat(value);
+    // VM blocks are whole vectors. This bound lets LLVM remove the
+    // scalar loop there, while other lengths still get their tail.
+    let end = len - len % V::LANES;
     let mut i = 0;
+    // SAFETY: end is a multiple of the lane count no greater than len.
+    // The full vectors and scalar tail cover exactly 0..len.
     unsafe {
-        while i + V::LANES <= len {
+        #[rustc_unroll(never)]
+        while i < end {
             v.store(out.add(i));
             i += V::LANES;
         }

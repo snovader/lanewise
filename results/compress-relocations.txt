@@ -1,0 +1,288 @@
+Compressing relocations in lanewise.wasm, 2026-12-30
+Apple M2 Pro, macOS 27.0.1 arm64
+Node 26.15.0 (V8 14.6.202.34-node.58) and 24.24.0 (V8 13.6.233.17-node.66)
+Rust nightly-2026-12-07 (d25cb0721), LLVM 23.1.7, wasm32-unknown-unknown
+Yarn 4.18.1, @snovader/benk 0.2.0
+
+The stripped module shrank by 1,336 bytes (1.36%). The entire difference
+was padding on instruction operands. The gzip file shrank by 101 bytes and
+the Brotli file by 61. I found no reproducible change in cold or steady
+calls on this machine.
+
+Before   a786e0f
+After    The same sources with scripts/build-wasm.ts passing
+         -C link-arg=--compress-relocations to the final release link
+         through cargo rustc. The profile, rebuilt std and simd128
+         setting are unchanged.
+
+I ran yarn build in two checkouts with separate Cargo target directories.
+The Wasm bytes matched the Cargo output and the copy in yarn pack.
+The other 12 files in the two packages were byte-identical. After the
+allocator change in a27676e, I rebuilt and packed both variants on that
+commit. Each archive matched its counterpart from a786e0f byte for byte.
+
+Bytes                              Before    After   Saved
+dist/lanewise.wasm                 98,390   97,054   1,336   1.36%
+  code section payload             97,337   96,001   1,336
+gzip -9nc on the module            20,506   20,405     101   0.49%
+Brotli quality 11 on the module    14,672   14,611      61   0.42%
+Whole package, yarn pack           50,722   50,635      87   0.17%
+
+SHA-256 of dist/lanewise.wasm
+Before  a9e907dca5f7020d99b2bbc406283a72baf8c8512648056e4bef55d31bed4ca1
+After   b852ebcf6117c99fd73b68fae8e9abb1484b5bf6197b69d738ec8f4a31f697ce
+
+llvm-objdump -d --no-show-raw-insn (23.1.8) gave the same 46,646 instructions
+and operands in the same 54 functions after excluding file offsets. All
+sections outside code and all local declarations matched byte for byte.
+I also compared instruction encodings at the disassembled offsets. The
+611 changed instructions in 46 functions each had a five-byte LEB128
+immediate replaced by a shorter encoding of the same value.
+
+Affected instructions                       Sites   Bytes saved
+i32.load, i32.store and v128.load offsets     365           730
+call targets                                   90           360
+i32.const                                     126           126
+global.get and global.set indices              30           120
+
+First calls
+
+In each checkout I ran
+
+    node --no-strip-types --import @snovader/node-hooks/register \
+        benchmarks/cold-start.ts --child
+
+For the bundle, also pass --conditions=lanewise-dist before the script.
+The source and bundle use the same Wasm. Each child is a fresh process.
+Each comparison used 200 pairs, one run of each build per pair. Groups of
+two pairs ran in random ABBA or BAAB order. Each build ran first 100
+times. The four combinations of Node version and entry point took turns
+in shuffled groups of 20 pairs. The file cache was warm.
+
+Times are medians in µs. Δ is the median of 100 × (after/before − 1)
+over the pairs. It can differ from the change between the two medians.
+Brackets give two-sided binomial sign intervals for the paired median.
+To cover at least 95% under independent sampling, take ranks 86 and 115
+of 200, or 180 and 221 of 400, counting from one. Both cover about 96%.
+These intervals have no correction for multiple comparisons. Machine load
+can correlate successive runs. Times exclude process startup.
+
+The VM runs a * b + c on 16 elements of each type, then on 8,192 f64
+elements at the narrow width. Add is the first direct f64 add on 16
+elements. For “Through first result” I summed each run's import, load,
+four array allocations and fills, first compile and first f64 run before
+taking the median. The second calls still include cold JS.
+
+Node 26                              Bundle                                    Source
+                       Before    After    Δ %   [interval, %]    Before    After    Δ %   [interval, %]
+Import                1583.65  1600.67  +0.37 [ -1.25, +3.17]   4342.62  4312.69  -0.31 [ -2.18, +1.27]
+Lanewise.load()        126.21   127.02  -0.43 [ -3.40, +2.74]    127.60   127.29  -0.63 [ -2.65, +1.48]
+4 f64 arrays           381.50   383.12  -0.31 [ -1.92, +1.17]    388.44   384.21  -1.13 [ -2.45, +1.02]
+First compile          774.83   769.48  +0.01 [ -1.48, +1.90]    771.52   773.46  -0.44 [ -1.21, +2.15]
+First VM f64           267.65   265.44  +0.06 [ -1.95, +1.47]    264.81   267.02  +0.84 [ -0.30, +2.11]
+Second VM f64            9.25     9.29   0.00 [ -1.86, +0.95]      9.13     9.13  -0.47 [ -1.86, +0.94]
+First VM f32           197.69   198.69  +0.45 [ -0.88, +1.72]    197.08   196.15  +0.36 [ -1.35, +1.58]
+Second VM f32            8.63     8.54  -0.48 [ -2.82, +1.60]      8.15     8.17  -0.01 [ -2.09, +1.05]
+First VM i32           242.98   241.35  +0.80 [ -0.89, +2.67]    237.94   237.65  -0.87 [ -1.84, +0.99]
+Second VM i32            8.00     7.96  +0.53 [ -1.62, +2.20]      8.38     8.12  -0.56 [ -4.03, +2.70]
+First narrow f64       140.08   140.50  +0.57 [ -1.21, +2.19]    142.69   142.69  -0.50 [ -1.63, +1.37]
+Second narrow f64       16.04    16.08  +0.26 [ -0.52, +1.03]     16.00    16.04  +0.52 [ -0.81, +1.57]
+First add              111.90   111.77  +0.66 [ -0.64, +1.98]    110.83   111.02  +0.30 [ -1.17, +1.76]
+Second add               5.04     5.04  +0.02 [ -0.02, +1.67]      5.00     5.04   0.00 [ -0.82, +1.61]
+Through first result  3239.10  3257.67  -0.42 [ -2.37, +1.78]   5925.50  5877.48  -0.34 [ -1.34, +0.95]
+
+Node 24                              Bundle                                    Source
+                       Before    After    Δ %   [interval, %]    Before    After    Δ %   [interval, %]
+Import                2054.90  2052.46  +0.21 [ -1.46, +1.18]   4677.04  4692.71  -0.48 [ -2.03, +0.81]
+Lanewise.load()        133.15   135.17  +1.64 [ -0.84, +3.19]    134.21   133.62  -0.45 [ -2.20, +1.47]
+4 f64 arrays           372.88   382.98  +0.49 [ -0.82, +2.44]    378.31   378.62  +0.60 [ -0.37, +2.58]
+First compile          772.92   772.65  +0.68 [ -0.93, +1.49]    768.73   779.19  +1.00 [ -0.68, +2.81]
+First VM f64           270.54   273.67  +1.07 [ -0.79, +2.55]    273.92   272.87  -0.31 [ -1.47, +1.19]
+Second VM f64            9.33     9.46  +0.66 [ -0.94, +2.74]      9.33     9.31  +0.45 [ -0.91, +2.08]
+First VM f32           185.73   187.54  +0.04 [ -0.96, +1.74]    185.29   186.35  +0.51 [ -0.73, +1.50]
+Second VM f32            7.46     7.46   0.00 [ -0.57, +1.14]      7.38     7.42   0.00 [ -0.58, +0.58]
+First VM i32           232.75   237.48  +1.43 [ -0.07, +3.08]    235.52   236.21  -0.38 [ -1.66, +1.16]
+Second VM i32            8.04     8.17  +2.63 [ -0.55, +4.84]      8.40     8.42  -0.50 [ -2.85, +3.42]
+First narrow f64       135.71   135.21  -0.45 [ -1.80, +0.93]    135.02   135.92  +0.75 [ -0.50, +1.47]
+Second narrow f64       15.83    15.87  +0.26 [ -0.53, +0.81]     15.92    15.79  -0.53 [ -1.06,  0.00]
+First add              108.21   108.75  +0.24 [ -1.28, +1.37]    106.40   106.67  -0.37 [ -2.04, +1.19]
+Second add               4.96     4.96   0.00 [ -0.86, +0.84]      4.92     4.96  -0.40 [ -0.86, +0.81]
+Through first result  3631.04  3647.29  +0.71 [ -0.44, +1.50]   6254.50  6272.06  -0.70 [ -1.25, +0.58]
+
+The first i32 run on the Node 24 bundle had a +1.43% paired difference
+in the first series. I repeated both Node 24 entry points with 400 new
+pairs each, again reversing the order every other pair.
+
+Node 24 repeat                       Bundle                                    Source
+                       Before    After    Δ %   [interval, %]    Before    After    Δ %   [interval, %]
+Import                2054.08  2050.83  +0.11 [ -1.33, +1.24]   4626.37  4617.40  -0.79 [ -1.53, +0.49]
+Lanewise.load()        135.00   134.04  +0.25 [ -1.09, +1.68]    134.71   133.92  -0.71 [ -2.45, +0.81]
+4 f64 arrays           385.19   381.48  +0.12 [ -1.37, +1.19]    377.52   377.90  -0.32 [ -1.87, +0.91]
+First compile          776.25   774.31  +0.15 [ -0.58, +1.16]    777.21   775.77  -0.30 [ -1.29, +0.56]
+First VM f64           274.10   274.56  +0.62 [ -0.54, +1.85]    277.04   273.44  -0.90 [ -1.76, +0.37]
+Second VM f64            9.37     9.29  -0.43 [ -1.80, +0.88]      9.25     9.25  -0.44 [ -1.40, +0.90]
+First VM f32           187.50   187.81  +0.42 [ -0.35, +1.04]    186.77   185.90  -0.49 [ -1.44, +0.09]
+Second VM f32            7.50     7.50   0.00 [ -1.10, +0.56]      7.42     7.42  -0.56 [ -1.13, +0.57]
+First VM i32           235.38   234.73  -0.41 [ -1.63, +0.67]    235.04   234.27  -0.29 [ -1.22, +0.61]
+Second VM i32            8.04     8.04   0.00 [ -2.18, +1.11]      8.46     8.29  -0.57 [ -3.10, +2.06]
+First narrow f64       136.42   136.29  -0.09 [ -0.83, +0.84]    136.08   134.85  -0.45 [ -1.43, +0.37]
+Second narrow f64       15.83    15.87  -0.26 [ -1.03, +0.27]     15.87    15.83  -0.26 [ -0.53, +0.27]
+First add              108.92   108.52  -0.72 [ -1.71, +0.87]    106.54   107.00   0.00 [ -0.96, +0.88]
+Second add               4.92     4.92  -0.40 [ -0.85,  0.00]      4.92     4.92   0.00 [ -0.85, +0.02]
+Through first result  3648.00  3658.79  -0.18 [ -0.82, +0.71]   6201.02  6187.13  -0.39 [ -1.32, +0.59]
+
+From import through the first bundled result, the paired median change
+was −0.42% on Node 26 and +0.71% on Node 24. In the larger Node 24 repeat
+it was −0.18%, and the first i32 run changed by −0.41%. All intervals
+in both series include zero. These timings omit network transfer and
+process startup. They cannot rule out small effects.
+
+Steady calls
+
+    yarn bench:builds --base "$base/benchmarks/build-groups.ts" \
+        --head "$head/benchmarks/build-groups.ts" \
+        --processes 4 --rounds 30 --no-heap
+
+The comparison uses the package source. Each process interleaved before,
+after and an A/A copy of before. Each build loaded first twice. There were
+40 warm-up rounds and 30 timed rounds of 5 ms per variant, rotating the
+order. Each checkout has separate calls and type feedback. Inputs rotate
+through four sets and the benchmark checks the results before timing.
+
+Each cell is benk's four-process median of the time ratios after/before.
+For groups where all calls take under 1 µs, benk compares the fastest
+rounds. For longer calls it takes the median of the per-round ratios.
+For four processes it uses the upper middle ratio. Lower is faster.
+The JS rows are controls for timing noise. Growing linear memory detaches
+a buffer here, which affects typed arrays on V8. These ratios compare
+builds within each workload.
+
+A    f64 a * b + c
+B    f64 sqrt(a*a + b*b) * c - 1
+C    f64 sum(a * b)
+D    f32 sqrt(a*a + b*b) * c - 1
+E    i32 max(((a * b + c) >>> 3) ^ a, b)
+F    f64 a * 1.25 + 2.5 on 32 elements after an initial run on 16 or 32
+
+Node 26
+Length                 1      16     256   4,096   65,536
+A  JS loop         1.008   1.003   1.000   1.007   1.004
+A  VM              0.973   0.964   0.992   1.002   1.016
+A  mulAdd          0.995   1.004   1.014   1.003   1.003
+B  JS loop         1.008   1.001   1.007   1.009   1.007
+B  VM              1.000   0.977   0.992   1.005   1.017
+B  6 kernels       1.002   1.006   1.000   1.000   1.007
+C  JS loop         1.006   1.000   0.996   1.004   0.999
+C  VM              1.002   1.005   0.998   1.001   1.004
+C  dot             1.000   1.004   1.005   0.999   1.003
+D  VM              1.003   0.974   0.989   0.997   1.005
+E  VM              0.999   0.969   0.989   1.007   1.007
+F  VM after 16 or 32 elements, respectively    1.004   1.002
+
+Node 24
+Length                 1      16     256   4,096   65,536
+A  JS loop         0.998   1.001   0.995   1.008   1.003
+A  VM              1.004   1.000   0.982   1.001   1.004
+A  mulAdd          0.999   0.970   1.010   0.999   1.003
+B  JS loop         1.001   0.999   0.999   1.000   1.002
+B  VM              1.001   0.980   1.004   1.005   1.027
+B  6 kernels       1.038   0.998   1.002   1.006   1.003
+C  JS loop         1.008   1.005   1.002   1.002   1.003
+C  VM              1.003   1.002   1.009   1.005   1.006
+C  dot             0.999   1.001   1.003   1.000   1.003
+D  VM              1.002   0.973   1.001   1.007   1.007
+E  VM              1.015   0.977   0.999   1.003   1.004
+F  VM after 16 or 32 elements, respectively    1.013   0.999
+
+Ranges of the four-process medians across rows
+                   Wasm (42)     JS controls (15)   A/A (all 57)
+Node 26          0.964–1.017       0.996–1.009       0.995–1.044
+Node 24          0.970–1.038       0.995–1.008       0.988–1.032
+
+Repeats
+
+I repeated each case benk flagged or whose median was more than 3% from
+1.000, with the same settings and then swapping the builds. The first
+two columns are after/before. The last is before/after, with the A/A
+copy now made from the compressed build. Each repeat used four fresh
+processes and filtered the comparison to these rows on its Node version.
+
+Node  Case                                                        First   Repeat   Swapped
+26    a * b + c, 16 elements / compiled                           0.964    1.003     0.996
+26    i32 program, 16 elements / compiled                         0.969    1.002     1.003
+24    a * b + c, 256 elements / compiled                          0.982    1.005     1.004
+24    sqrt(a * a + b * b) * c - 1, 1 element / 6 kernel calls     1.038    1.140     1.133
+24    i32 program, 16 elements / compiled                         0.977    0.997     1.002
+
+On Node 26 benk classified all 42 Wasm cases and 15 JS controls as within
+noise. On Node 24 it flagged two faster VM calls in the first comparison,
+A at 256 elements and E at 16. Both were within noise in both repeats.
+There were no slower cases flagged in either full run.
+
+On Node 24 the six calls in B at one element stood out. In the repeat
+the compressed build took 1.140 times as long. With the roles reversed,
+the original build took 1.133 times as long. Only the first repeat was
+outside benk's A/A noise. The swapped run's ratios by process were
+1.14, 0.88, 1.13 and 0.89. The upper middle ratio hides that split.
+
+To check that case, I ran bench:builds on just the six calls at one
+element. The two checkouts used the same JS and benchmark sources.
+Only the Wasm files varied. I tested both assignments of the Wasm files
+to the checkouts and also ran the same Wasm on both sides, once for each
+build. Each combination had 16 processes in four runs of four. I then
+repeated the comparison with 96 more processes, 48 per assignment.
+Each checkout loaded first half the time in every run.
+
+Each process gives one fastest-round ratio. For comparisons between
+builds I inverted the swapped ratios to put the compressed build
+in the numerator. For the controls the second checkout is the numerator.
+These medians average the two middle ratios. Brackets give the same
+two-sided sign intervals as above, with at least 95% nominal coverage.
+
+Comparison                n   Minimum   Median   Maximum       Interval    Above 1
+Before vs before         16    0.8661   0.9915    1.1168   [0.8760, 1.0091]      5
+After vs after           16    0.8700   0.9997    1.1341   [0.8808, 1.0053]      8
+After/before, initial    32    0.8664   1.0079    1.1536   [1.0010, 1.1284]     24
+After/before, repeat     96    0.8646   0.9991    1.1584   [0.9915, 1.0037]     46
+After/before, pooled    128    0.8646   1.0015    1.1584   [0.9966, 1.0056]     70
+
+The initial 32 processes suggested a slowdown. The next 96 gave a
+median of 0.9991, with 46 ratios above one. Over all 128 processes the
+median change was +0.15% (interval −0.34% to +0.56%). Even two copies
+of the same Wasm varied by over 10% in 13 of 32 processes. The large
+difference did not consistently follow the linker flag.
+
+V8 code sizes under default tiering
+
+I ran a separate diagnostic with --trace-wasm-compilation-times and the
+same TypeScript hook. For the groups in benchmarks/build-groups.ts at
+16 and 65,536 elements, I called each Wasm variant 100,000 and 1,000
+times, respectively. I summed codesize for each tier. Each build ran in
+three fresh processes on each Node version.
+
+Node   Compiler    Functions    Before      After   (native code bytes)
+26     Liftoff            30   193,136    193,136
+26     TurboFan           11   142,308    142,308
+24     Liftoff            30   192,964    192,964
+24     TurboFan           11   141,960    141,960
+
+Every compiled function had the same code size across builds in all
+three runs. This checks sizes only. Other workloads, engines and machines
+may make different inlining choices.
+
+For comparison I forced Node 26 to compile all 54 functions up front
+with TurboFan. The total grew from 404,500 to 413,740 native code bytes
+in each of three fresh processes per build. None of the timing runs
+forced a compiler tier.
+
+    node --no-wasm-lazy-compilation --no-liftoff \
+        --trace-wasm-compilation-times \
+        -e 'new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))' \
+        dist/lanewise.wasm
+
+Checks
+
+yarn test and yarn test:dist passed on both Node versions, with 35 Rust
+and 84 JS tests per run. I also imported the unpacked package on both
+versions. A compiled in-place multiply and add, sum and dot returned
+the expected values for f64, f32 and i32.

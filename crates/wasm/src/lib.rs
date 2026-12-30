@@ -24,12 +24,6 @@ const STATUS_BAD_OPCODE: u32 = VmError::BadOpcode as u32;
 #[cfg(target_arch = "wasm32")]
 mod allocator;
 
-/// Grows linear memory by half its size, up to 64 MiB, rather than by each
-/// request: see `simd_core::memory`.
-#[cfg(target_arch = "wasm32")]
-#[global_allocator]
-static ALLOCATOR: allocator::Allocator = allocator::Allocator::new();
-
 static LAST_ERROR: AtomicU32 = AtomicU32::new(0);
 
 // The VM's scratch blocks, kept between calls so that a call allocates only
@@ -43,10 +37,8 @@ thread_local! {
     static SCRATCH_I32: UnsafeCell<Scratch> = const { UnsafeCell::new(Scratch::new()) };
 }
 
-/// Allocates zeroed memory; returns 0 when out of memory or for an invalid
-/// layout. Zeroing keeps new arrays defined. dlmalloc zeroes even pages that a
-/// grow just delivered zeroed, as it doesn't track which pages were written,
-/// so a first allocation costs about as much as writing its bytes.
+/// Allocates zeroed memory, even when reusing space from a freed array.
+/// Returns 0 for an invalid layout or when out of memory.
 #[unsafe(no_mangle)]
 pub extern "C" fn alloc(size: usize, align: usize) -> *mut u8 {
     match Layout::from_size_align(size.max(1), align) {

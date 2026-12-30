@@ -136,10 +136,12 @@ them: the author does.
 - `crates/core` is tested natively, with `cargo test`, and compiles to
   `wasm32-unknown-unknown` with `simd128`. `crates/wasm` exports `extern "C"`
   functions over linear-memory offsets, without wasm-bindgen, and keeps no logic
-  of its own beyond the scratch buffers and the global allocator. That's
-  dlmalloc, as std links it for wasm32, with a system layer that grows memory by
-  the policy of `memory.rs`: the layer is where memory grows, and it can't be
-  tested natively, while the policy is.
+  of its own beyond the scratch buffers and the global allocator. The allocator
+  is talc with 256 free lists. Its `Source` grows memory by the policy of
+  `memory.rs` and extends the last heap when the new pages follow it. The policy
+  is tested natively and the allocator through `test/memory.test.ts`.
+  `results/talc.txt` compares the module size, timings and memory use with
+  different numbers of free lists.
 - The release profile's panics are `immediate-abort`: a panic traps without a
   message, which nothing in JS could read, and the module has no formatting
   code. The std that the toolchain ships formats a panic's message whatever the
@@ -303,11 +305,11 @@ them: the author does.
   tests against it.
 - Pack and publish with Yarn, whose `publishConfig` replaces the `exports`:
   `prepack` builds the package and refuses npm.
-- The library has no runtime dependencies. Adding one needs strong
-  justification. The WebAssembly module links the `dlmalloc` crate, which std
-  links for wasm32 anyway, at the version that std pins. Nothing keeps the two
-  in step: with a new nightly in `rust-toolchain.toml`, check the version in the
-  toolchain's `library/Cargo.lock`, which the `rust-src` component has.
+- The library has no JS runtime dependencies. Adding one needs strong
+  justification. The WebAssembly module pins the `talc` crate. When updating it,
+  check `pages_for` and `ArrayBinning` in `crates/wasm/src/allocator.rs` against
+  talc's chunk layout, including the trailing word, and the space needed for the
+  first heap's free lists.
 
 ## Documentation
 

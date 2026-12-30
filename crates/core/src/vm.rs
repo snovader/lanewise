@@ -845,7 +845,13 @@ unsafe fn step<T: Element, V: Vector<T>>(
     let reg = |i: u8| unsafe { regs.get(i) };
     unsafe {
         match *insn {
-            Insn::Mov { dst, a } => map1::<T, V>(reg(dst), reg(a), n, |x| x),
+            Insn::Mov { dst, a } => {
+                // An identity program can run in place.
+                let (src, out) = (reg(a), reg(dst));
+                if src != out {
+                    map1::<T, V>(out, src, n, |x| x);
+                }
+            }
             Insn::Unary { op, dst, a } => unary_with::<T, V>(op, reg(dst), reg(a), n),
             Insn::Binary { op, dst, a, b } => binary_with::<T, V>(op, reg(dst), reg(a), reg(b), n),
             Insn::Ternary { op, dst, a, b, c } => ternary_with::<T, V>(op, reg(dst), reg(a), reg(b), reg(c), n),

@@ -482,26 +482,28 @@ impl Program {
         let mut regs = Registers::new();
 
         // SAFETY: from `base`, the scratch buffer holds acc_len elements, and
-        // then `block` per constant and temporary, as holds() checked, so
-        // each block's pointer, at acc_len + k * block for k < blocks, starts
-        // `block` elements or more before the buffer's end, and each fill
-        // writes at most `block`. new() checked that the arguments,
-        // constants and temporaries are MAX_REGS registers at most.
+        // then `block` per constant and temporary, as holds() checked.
+        // Each accumulator is one wide vector. Advancing p once per block
+        // leaves it at most one past the buffer. new() checked that the
+        // arguments, constants and temporaries fit in MAX_REGS.
         unsafe {
             fill::<T, V>(base, T::ZERO, acc_len);
+            let mut p = base.add(acc_len);
             for (k, &value) in self.consts.iter().enumerate() {
-                let p = base.add(acc_len + k * block);
                 // Fill whole vectors to avoid a scalar tail. The stride is
                 // capped at the run's length before rounding, so at most
                 // one wide vector per constant goes unused.
                 fill::<T, V>(p, T::from_f64(value), block);
                 regs.set(self.n_args + k, p);
+                p = p.add(block);
             }
+
+            // Keep a single loop that advances by one block. LLVM would
+            // otherwise generate a separate loop for batches of pointers.
+            #[rustc_unroll(never)]
             for t in 0..self.n_temps {
-                regs.set(
-                    self.n_args + self.consts.len() + t,
-                    base.add(acc_len + (self.consts.len() + t) * block),
-                );
+                regs.set(self.n_args + self.consts.len() + t, p);
+                p = p.add(block);
             }
         }
 

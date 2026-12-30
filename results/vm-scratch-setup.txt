@@ -1,0 +1,176 @@
+Scratch setup and in-place moves in the VM, 2026-12-30
+Apple M2 Pro, macOS 27.0.1 arm64
+Node 26.15.0 (V8 14.6.202.34-node.58) and 24.24.0 (V8 13.6.233.17-node.66)
+Rust nightly-2026-12-07 (d25cb0721), LLVM 23.1.7, wasm32-unknown-unknown
+Yarn 4.18.1, @snovader/benk 0.2.0
+
+Release build
+
+I built each step with yarn build:wasm. The changes are cumulative.
+Sizes are in bytes. I used gzip -9nc and Node's Brotli at quality 11.
+I counted static instructions with llvm-objdump -d --no-show-raw-insn.
+
+Step                            Wasm    gzip  Brotli  Functions     Ops  Loops
+Before, 7480424               96,550  20,096  14,329         54  46,442    502
+Share the scratch retry       94,606  20,089  14,357         51  45,460    502
+Advance one block pointer     93,308  20,143  14,540         51  44,854    496
+Fill whole wide vectors       93,047  18,977  13,637         51  44,604    490
+Skip moves onto themselves    93,065  19,003  13,611         51  44,616    490
+
+The six copies of Program::run_with_room were 715 bytes each. Calling
+the existing width selector again on growth leaves three of 785 bytes.
+The six Program::run_with bodies shrink by another 1,541 bytes in total.
+In the wide f64 VM on 7480424, i32.mul at 0xbc4a recomputed the constant
+block address already used for the fill. The loop for temporary pointers
+used i32x4.mul at 0xbda3. A running pointer removes both multiplies.
+
+Constants and accumulators occupy whole wide vectors at either width.
+LLVM can now omit the scalar tails there. A single accumulator uses eight
+v128 stores. The general fill still handles partial vectors.
+
+The last step adds 18 bytes to test for equal block pointers. The
+combined changes save 3,485 bytes (3.61%), 1,093 with gzip (5.44%) and
+718 with Brotli (5.01%). The Yarn package shrank from 50,342 to 49,191
+bytes. Only the Wasm changed among its 13 files. The packaged modules
+matched the ones used for the timings below byte for byte.
+
+SHA-256 of dist/lanewise.wasm
+Before  fd99a49f3419cbe33877c420d40e66e3d6b0d20bae37f81ef7e9fab2b8a1bdf9
+After   b3c16f547fcb0e9a939be5f6cd96475f10ec0794d5b38cc55284604b89151273
+
+First calls
+
+    node --no-strip-types --import @snovader/node-hooks/register \
+        --conditions=lanewise-dist benchmarks/cold-start.ts --child
+
+I ran 360 fresh process pairs per workload and Node version. The two
+directories held identical JS. I swapped the Wasm files every 18 pairs.
+Each build ran first 90 times per directory. The file cache was warm.
+The times exclude process startup and any download.
+
+The repository child runs a * b + c on 16 elements of each type, then on
+8,192 f64 elements at the narrow width. It needs no scratch. Through
+first result sums import, load, allocation and fill of four arrays,
+first compile and first f64 run within each process.
+
+In a separate child I compiled x => x.mul(3).add(5) for each type.
+I ran on 16 and then 8,195 elements with the same program and checked
+the results outside the timer. The second length switches to narrow
+vectors and grows scratch again. The two widths now reuse the growth
+code V8 compiled on the first run. Each of the six orders of element
+types ran in 60 pairs. The Grow rows time only that first narrow run.
+
+Times are medians in µs. Change is the median of 100 × (after/before − 1)
+over pairs, which can differ from the change between medians. Brackets
+give nominal 95% sign intervals, ranks 161 and 200 of 360. Samples may
+be correlated. There is no adjustment for multiple comparisons.
+
+Node 26                      Before    After   Change %   [interval, %]
+Through first result        3349.04  3301.94     -0.19   [ -2.13,  +1.01]
+First wide f64               268.60   261.96     -3.28   [ -4.00,  -2.25]
+First wide f32               199.71   189.06     -4.77   [ -5.59,  -3.97]
+First wide i32               241.83   241.69     -0.92   [ -1.87,  +0.59]
+Second wide i32                8.52     8.71     +3.24   [ +0.47,  +6.15]
+First narrow f64             133.96   129.29     -3.77   [ -4.92,  -2.57]
+Second narrow f64             15.96    16.12     +0.91   [ +0.27,  +1.56]
+Grow f64                     146.29   121.67    -15.51   [-16.49, -14.51]
+Grow f32                     154.44   129.06    -16.56   [-17.54, -15.36]
+Grow i32                     200.21   175.13    -12.79   [-13.61, -11.91]
+
+Node 24                      Before    After   Change %   [interval, %]
+Through first result        3767.94  3727.90     -1.16   [ -2.17,  -0.54]
+First wide f64               276.67   267.98     -3.37   [ -4.62,  -2.51]
+First wide f32               187.98   177.17     -5.70   [ -6.47,  -4.75]
+First wide i32               236.31   234.94     -0.89   [ -1.77,  +0.28]
+Second wide i32                8.21     8.12     -1.03   [ -2.21,  +0.50]
+First narrow f64             129.19   124.10     -4.40   [ -5.40,  -3.63]
+Second narrow f64             15.75    15.79     +0.27   [ -0.26,  +0.81]
+Grow f64                     141.75   117.96    -16.96   [-17.83, -16.28]
+Grow f32                     150.35   126.75    -15.75   [-16.49, -14.67]
+Grow i32                     193.15   167.90    -12.63   [-14.04, -11.84]
+
+The biggest gain depends on having used the growth path at the other
+width. In a separate comparison starting directly at 8,195 elements,
+the paired medians ranged from −2.0% to +1.2% across the two runtimes
+and three types. That comparison used 180 fresh processes per build
+and runtime, rotating a third experimental build in all six orders.
+
+Steady calls
+
+    yarn bench:builds --base "$before/benchmarks/build-groups.ts" \
+        --head "$after/benchmarks/build-groups.ts" \
+        --processes 4 --rounds 30 --sample-ms 5 --no-heap
+
+Each checkout used its own source, inputs and JS call sites. In each
+process benk interleaved calls to both builds and an A/A copy of the
+baseline for 40 warm-up rounds and 30 measured rounds of 5 ms per
+variant. Each build loaded first twice.
+
+The standard suite has 27 compiled programs, 15 direct kernel cases
+and 15 JS controls. I added the following groups locally and checked
+each result before timing four rotating sets of inputs.
+
+  Operations    x => x into a separate array and in place, sum, dot
+                and x * 3 + 5. All types at 16, 8,195 and 65,536
+                elements, plus f64 at 1, 31 and 4,096.
+  Temporaries   Sum k terms x + 1 through x + k. Subtract the same
+                terms one by one to get zero. This keeps k + 1
+                temporaries live. All types at 1, 16 and 128 elements,
+                with 4, 8, 16 and 30 temporaries.
+
+Node   Cases             Faster  Within noise  Slower
+  26   Standard               1            56       0
+  24   Standard               2            55       0
+  26   Operations            12            48       0
+  24   Operations            17            43       0
+  26   Temporaries            4            31       1
+  24   Temporaries            3            33       0
+
+The median time ratio over the 27 compiled cases in the standard suite
+was 1.001 on Node 26 and 1.000 on Node 24. I swapped the builds for
+flagged differences, large changes and controls. No standard case met
+benk's threshold for a change in both orders.
+
+I also retested the two multiply-adds whose second call took longer
+on Node 26 in the cold runs. The 8,192-element f64 and 16-element i32
+programs were within noise in both orders on both versions after warm-up.
+
+Selected f64 calls on 65,536 elements. Times in µs are medians of the
+four process medians. Ratio and A/A give benk's upper middle process
+ratios. Below 1 means faster. The inputs of the in-place identity are
+also its outputs. The VM still checks each block.
+
+Node   Program            Before     After    Ratio      A/A
+  26   In place           10.019     0.201   0.0201   1.0034
+  26   Separate           12.004    12.137   1.0119   1.0138
+  26   Sum                 6.479     6.466   1.0020   1.0001
+  26   Dot                13.053    13.046   1.0138   1.0049
+  26   x * 3 + 5          18.550    18.544   1.0000   1.0053
+  24   In place           10.087     0.221   0.0219   1.0005
+  24   Separate           12.017    12.088   1.0049   1.0061
+  24   Sum                 6.497     6.515   1.0128   1.0066
+  24   Dot                13.076    13.136   1.0148   1.0007
+  24   x * 3 + 5          18.824    18.849   1.0036   1.0010
+
+23 of the 24 in-place cases improved across both Node versions. The
+single f64 element on Node 26 and all 24 copies to separate outputs
+were within noise.
+
+Longer checks for temporary-heavy programs
+
+I repeated four cases on Node 26 with eight processes in each direction
+and 60 measured rounds, keeping the same warm-up and sample time.
+Times in ns are medians of the original direction's process medians.
+Ratio is the median of all 16 process ratios, after divided by before
+in both directions. For these short calls benk takes the fastest round
+per process for the ratio. It can differ from the ratio of the medians.
+
+Type   Temporaries  Elements   Before    After    Ratio   Slower runs
+f64             16         1   163.90   165.79   1.0144        16 / 16
+f32             16         1   162.76   163.36   0.9999         8 / 16
+i32              4        16    55.72    54.40   0.9778         1 / 16
+i32              4       128   126.39   128.62   1.0195        16 / 16
+
+The one-element f64 and 128-element i32 cases took about 2 ns longer
+per call. These programs stress block setup and instruction dispatch.
+The results depend on the workload, compiler, CPU and runtime.

@@ -131,16 +131,14 @@ enum Insn {
 /// holds, halving its block down to a wide vector. By
 /// `results/scratch-by-length.txt`.
 ///
-/// dlmalloc aligns its allocations on wasm32 for 8 bytes. Growing step by
-/// step had left a `Vec<f64>` at 8 bytes past a v128, and a reduction on one
-/// element then took 70 ns where it took 31 ns. Aligning it by an offset on
-/// each call took a run on 16 elements 1 ns longer, as the offset delayed
-/// every block's pointer. A `Vec` of 16-byte chunks is aligned as it is, but
-/// dlmalloc reallocates only its own alignment in place, and copies the rest:
-/// a first pass over lengths doubling to 65,536 took 254 µs where it took
-/// 177, and grew the memory twice. So the buffer is aligned for 8 bytes, and
-/// its first address aligned for v128 is found when it grows, by
-/// `results/scratch-by-length.txt`.
+/// A `Vec<u64>` guarantees only 8-byte alignment on wasm32. Find its first
+/// address aligned for v128 when it grows. With the previous allocator,
+/// dlmalloc, growing step by step left a `Vec<f64>` at 8 bytes past a v128,
+/// and a reduction on one element then took 70 ns where it took 31 ns.
+/// Aligning it on each call delayed every block's pointer and cost 1 ns on
+/// 16 elements. A `Vec` of 16-byte chunks forced dlmalloc to copy on growth.
+/// A first pass over lengths doubling to 65,536 then took 254 µs where it
+/// took 177, and grew the memory twice. See `results/scratch-by-length.txt`.
 #[derive(Debug)]
 pub struct Scratch {
     buffer: Vec<u64>,

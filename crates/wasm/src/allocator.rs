@@ -1,126 +1,91 @@
-//! The global allocator: dlmalloc, the allocator that std links for wasm32,
-//! with a system layer of its own that grows linear memory by the policy of
-//! `simd_core::memory` rather than by each request alone.
+//! Single-threaded talc with lanewise's linear memory growth policy.
 //!
-//! The policy belongs where memory grows: dlmalloc asks its system layer for
-//! pages only when its free memory can't serve a request, and keeps whatever
-//! the layer returns beyond the request for later ones. A wrapper around std's
-//! allocator, or the `alloc` export, would see a grow only after it happened,
-//! and could reserve more only with another allocation.
+//! Talc asks for pages only when its free lists can't serve an allocation.
+//! It keeps the extra space from each grow for later allocations.
 
-use core::alloc::{GlobalAlloc, Layout};
+use core::alloc::Layout;
 use core::arch::wasm32::{memory_grow, memory_size};
-use core::cell::UnsafeCell;
-use core::ptr;
+use core::ptr::{self, NonNull};
 
-use dlmalloc::Dlmalloc;
 use simd_core::memory::{PAGE_BYTES, grow};
+use talc::base::binning::{Binning, linear_extent_then_linearly_divided_exponential_binning};
+use talc::base::{CHUNK_UNIT, Talc};
+use talc::cell::TalcSyncCell;
+use talc::source::Source;
 
-// The allocator has no lock: wasm32 without atomics runs one thread.
 #[cfg(target_feature = "atomics")]
 compile_error!("the global allocator assumes one thread, which wasm32 has without atomics");
 
-pub struct Allocator(UnsafeCell<Dlmalloc<System>>);
+#[global_allocator]
+static ALLOCATOR: TalcSyncCell<Pages, ArrayBinning> = TalcSyncCell::new_wasm(Pages { end: None });
 
-impl Allocator {
-    pub const fn new() -> Allocator {
-        Allocator(UnsafeCell::new(Dlmalloc::new_with_allocator(System)))
-    }
+/// Talc searches bins guaranteed to fit before the one that might fit.
+/// With WasmBinning's two bins per doubling this often skips a freed array
+/// of the requested size. Use eight bins per doubling above 512 bytes, as
+/// measured in `results/talc.txt`.
+struct ArrayBinning;
 
-    /// # Safety
-    /// No other reference to the allocator may be live, which holds within
-    /// one call of `GlobalAlloc`, as below.
-    // The UnsafeCell makes this sound, given the caller's guarantee
-    #[allow(clippy::mut_from_ref)]
-    unsafe fn dlmalloc(&self) -> &mut Dlmalloc<System> {
-        // SAFETY: guaranteed by the caller.
-        unsafe { &mut *self.0.get() }
-    }
-}
+impl Binning for ArrayBinning {
+    type AvailabilityBitField = [u64; 4];
 
-// SAFETY: wasm32 without atomics runs one thread, so that no two calls of the
-// allocator overlap.
-unsafe impl Sync for Allocator {}
-
-// SAFETY: dlmalloc upholds GlobalAlloc's contract, as in std. Each call takes
-// the only reference to it: there's one thread, and dlmalloc doesn't allocate
-// through the global allocator, so no call runs inside another.
-unsafe impl GlobalAlloc for Allocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: as for the impl.
-        unsafe { self.dlmalloc().malloc(layout.size(), layout.align()) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: as for the impl.
-        unsafe { self.dlmalloc().calloc(layout.size(), layout.align()) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: as for the impl.
-        unsafe { self.dlmalloc().free(ptr, layout.size(), layout.align()) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        // SAFETY: as for the impl.
-        unsafe { self.dlmalloc().realloc(ptr, layout.size(), layout.align(), new_size) }
+    #[inline]
+    fn size_to_bin(size: usize) -> u32 {
+        // A multiple of 16 bytes takes an extra chunk for its trailing word.
+        // Shift the bins so powers of two fall at the start of a bin.
+        // size_to_bin_ceil can pass CHUNK_UNIT - 1.
+        linear_extent_then_linearly_divided_exponential_binning::<8, 4>(size.saturating_sub(CHUNK_UNIT))
     }
 }
 
-/// dlmalloc's source of memory: pages that linear memory grows by.
-///
-/// dlmalloc's own wasm32 layer first offers the initial memory beyond the
-/// module's data, when it holds the first request. It never did here: dlmalloc
-/// asks for more than 64 KiB at least, and the first allocation of std's
-/// allocator grew the memory.
-pub struct System;
+/// Only claim pages added by this source. If the host grows memory in
+/// between, the next grow starts a separate heap.
+#[derive(Debug)]
+struct Pages {
+    end: Option<NonNull<u8>>,
+}
 
-// SAFETY: `alloc` returns pages that a grow added, which nothing else uses,
-// and which WebAssembly delivers zeroed. Nothing is ever released.
-unsafe impl dlmalloc::Allocator for System {
-    fn alloc(&self, bytes: usize) -> (*mut u8, usize, u32) {
-        let needed = bytes.div_ceil(PAGE_BYTES);
-        let grown = grow(memory_size::<0>(), needed, |pages| {
+// SAFETY: this source never calls the global allocator. It only supplies
+// pages that it owns through the Talc reference provided by acquire.
+unsafe impl Source for Pages {
+    fn acquire<B: Binning>(talc: &mut Talc<Self, B>, layout: Layout) -> Result<(), ()> {
+        let current = memory_size::<0>();
+        let needed = pages_for::<B>(layout, talc.is_metadata_established());
+        let (first, pages) = grow(current, needed, |pages| {
             let previous = memory_grow::<0>(pages);
             (previous != usize::MAX).then_some(previous)
-        });
-        let Some((first, pages)) = grown else {
-            return (ptr::null_mut(), 0, 0);
-        };
+        })
+        .ok_or(())?;
 
         let base = first * PAGE_BYTES;
-        let mut size = pages * PAGE_BYTES;
-        // A memory of 4 GiB ends at address 0 once wrapped, and no pointer may
-        // wrap: leave its last bytes out, as dlmalloc's own layer does.
-        if base.wrapping_add(size) == 0 {
-            size -= 16;
-        }
-
-        // memory.grow returns a page index. The new pages belong to dlmalloc.
-        (ptr::with_exposed_provenance_mut(base), size, 0)
+        let bytes = pages * PAGE_BYTES;
+        talc.source.end = if let Some(end) = talc.source.end
+            && end.as_ptr().addr() == base
+        {
+            // At 4 GiB the exclusive end would wrap to null. Talc rounds down
+            // to a whole chunk when given the last representable address.
+            let new_end = ptr::with_exposed_provenance_mut(base.saturating_add(bytes));
+            // SAFETY: end came from this heap's last claim or extension. The
+            // grow added the pages directly after it for our exclusive use.
+            Some(unsafe { talc.extend(end, new_end) })
+        } else {
+            // SAFETY: memory.grow returned new pages that nothing else uses.
+            unsafe { talc.claim(ptr::with_exposed_provenance_mut(base), bytes) }
+        };
+        talc.source.end.map(|_| ()).ok_or(())
     }
+}
 
-    fn remap(&self, _ptr: *mut u8, _old_size: usize, _new_size: usize, _can_move: bool) -> *mut u8 {
-        ptr::null_mut()
-    }
-
-    fn free_part(&self, _ptr: *mut u8, _old_size: usize, _new_size: usize) -> bool {
-        false
-    }
-
-    fn free(&self, _ptr: *mut u8, _size: usize) -> bool {
-        false
-    }
-
-    fn can_release_part(&self, _flags: u32) -> bool {
-        false
-    }
-
-    fn allocates_zeros(&self) -> bool {
-        true
-    }
-
-    fn page_size(&self) -> usize {
-        PAGE_BYTES
-    }
+/// Talc 5.2 rounds each allocation with its trailing word up to a chunk.
+/// Account for the first heap's free lists. Otherwise a request just
+/// below a page boundary can exhaust the new pages and grow twice.
+/// Subsequent heaps need only their header and any over-alignment.
+fn pages_for<B: Binning>(layout: Layout, has_metadata: bool) -> usize {
+    let chunk = (layout.size() + size_of::<usize>()).next_multiple_of(CHUNK_UNIT);
+    let padding = if layout.align() > CHUNK_UNIT { layout.align() } else { 0 };
+    let header = if has_metadata {
+        CHUNK_UNIT
+    } else {
+        talc::min_first_heap_layout::<B>().size()
+    };
+    (chunk + header + padding).div_ceil(PAGE_BYTES)
 }

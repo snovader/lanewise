@@ -60,6 +60,58 @@ async function pagesAfterSequentialRuns(order: Order): Promise<number> {
 }
 
 describe('linear memory', () => {
+    it('uses no more memory for a first array just under 512 KiB than for 512 KiB', async () => {
+        // Without room for the allocator's free lists, the shorter array
+        // grew memory twice, to 37 pages, where the longer one took 26.
+        const length = 8 * PAGE_ELEMENTS;
+        using shorter = (await Lanewise.load()).f64(length - 16);
+        using longer = (await Lanewise.load()).f64(length);
+
+        expect(shorter.view().buffer.byteLength).toBeLessThanOrEqual(
+            longer.view().buffer.byteLength
+        );
+    });
+
+    it('replaces two arrays of different sizes without growing memory', async () => {
+        // Talc's WASM bins skipped the freed 128 KiB array. With 128 bins,
+        // 4.5 and 5 MiB still shared the last bin and the larger went first.
+        const sizesInPages = [
+            [2, 4],
+            [72, 80]
+        ] as const;
+        for (const [small, large] of sizesInPages) {
+            const simd = await Lanewise.load();
+            const first = simd.f64(small * PAGE_ELEMENTS);
+            using between = simd.f64(16);
+            const second = simd.f64(large * PAGE_ELEMENTS);
+            const before = between.view().buffer.byteLength;
+
+            // The live array keeps the two spaces apart. If the smaller
+            // replacement takes the larger space, the second has to grow.
+            first.free();
+            second.free();
+
+            using nextSmall = simd.f64(small * PAGE_ELEMENTS);
+            expect(nextSmall.view().buffer.byteLength).toBe(before);
+
+            using nextLarge = simd.f64(large * PAGE_ELEMENTS);
+            expect(nextLarge.view().buffer.byteLength).toBe(before);
+        }
+    });
+
+    it('reuses space across consecutive grows for a single larger array', async () => {
+        const simd = await Lanewise.load();
+        const first = simd.f64(6 * PAGE_ELEMENTS);
+        const second = simd.f64(8 * PAGE_ELEMENTS);
+        const before = second.view().buffer.byteLength;
+        first.free();
+        second.free();
+
+        // Neither grow alone added fourteen pages.
+        using combined = simd.f64(14 * PAGE_ELEMENTS);
+        expect(combined.view().buffer.byteLength).toBe(before);
+    });
+
     it('does not grow for the scratch of a short run with the largest block', async () => {
         // Two f64 blocks of 65,536 took 1 MiB of scratch for 16 elements
         const { before, after, detached } = await pagesAfterRuns('f64', 16, 2 ** 16);

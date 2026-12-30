@@ -166,8 +166,8 @@ wide. A negative number or NaN throws a `RangeError`.
   natively. The `Vector` trait has the operations of every type, `FloatVector`
   adds the floats' and `IntVector` the integers'.
 - `crates/wasm` holds the `extern "C"` exports over linear-memory offsets. It
-  doesn't use wasm-bindgen. Its allocator is std's, dlmalloc, with a system
-  layer that grows memory by the policy of `crates/core/src/memory.rs`.
+  doesn't use wasm-bindgen. Its allocator, talc, gets pages of linear memory
+  according to the growth policy in `crates/core/src/memory.rs`.
 - `source/` is the TypeScript API, which Node runs directly. `expr.ts` builds a
   hash-consed DAG. `compiler.ts` fuses instructions, orders operands to need
   fewer temporaries (Sethi–Ullman) and allocates registers with temporaries
@@ -247,18 +247,26 @@ library's times don't depend on V8's tiers.
   2–4% slower, a reduction 6% slower at one element and up to 2% at more, and
   left the longer expression within 3%, by the comparison of both builds in one
   process in [results/vm-split-calls.txt](results/vm-split-calls.txt).
-- **Arrays.** Creating and freeing an `f64` array of 16 elements takes 38–43 ns,
+- **Arrays.** Creating and freeing an `f64` array of 16 elements took 38–43 ns,
   against 136 ns for a `new Float64Array(16)`, and `from()` and `free()` 63–74
   ns. One registration with the FinalizationRegistry per array made them 131 and
   160 ns. `a * b + c` from and to Float64Arrays, with its four arrays created
-  and freed in each call, takes 487–569 ns at 16 elements, where it took
-  938–959, against 196–214 ns for the JS loop and 254–288 ns with arrays that
-  are kept and filled with `set()`. Copying in and out then limits it: it's
+  and freed in each call, took 487–569 ns at 16 elements, where it took 938–959,
+  against 196–214 ns for the JS loop and 254–288 ns with arrays that are kept
+  and filled with `set()`. Copying in and out then limited it. It took
   1.25–1.30× the JS loop's time from 1,024 to 2,048 elements, 1.4–1.5× at 3,072
   and 4,096, against the JS loop's fastest rounds, and 0.22× at 65,536. Arrays
-  of more than 8 KiB, which are registered alone, take 0.97–1.02× the time they
-  took. Both builds compared in one process, and the tables, are in
-  [results/array-cohorts.txt](results/array-cohorts.txt).
+  of more than 8 KiB, which are registered alone, took 0.97–1.02× the time they
+  took. Both builds in [results/array-cohorts.txt](results/array-cohorts.txt)
+  used dlmalloc.
+- **Allocator.** Switching from dlmalloc to talc cut the WASM module from 93,065
+  to 87,409 bytes (6.1%), or from 13,611 to 11,962 bytes with Brotli (12.1%). On
+  the same M2 Pro with Node 24.24.0 and 26.15.0, the time from import through
+  the first result of `a * b + c` fell by 3.2–3.5%. Creating and freeing one
+  `f64(16)` took about 4 ns longer. Replacing arrays of 1–256 elements with 256
+  arrays live took 23–25% less time. With a mix of array sizes, either allocator
+  could hold more memory. The comparisons are in
+  [results/talc.txt](results/talc.txt).
 - **Throughput.** From 256 elements, compiled `a * b + c` runs 2.3–4.5× faster
   than JS's Turbofan loop, and sums 3.5–3.8× faster. `sqrt` limits the longer
   expression to 1.3–1.6×.
@@ -282,14 +290,14 @@ library's times don't depend on V8's tiers.
   1.7 ms. Loading an instance takes about 0.9 ms and the first `compile()` 0.8
   ms. The medians of 20 processes are in
   [results/cold-start.txt](results/cold-start.txt).
-- **First allocations.** Filling a fresh instance with 512 MiB of arrays that
-  are kept took 220 ms in arrays of 1 KiB and 65 ms in arrays of 64 KiB, where
-  growing the memory by each request took 2.66 s and 514 ms: in V8 on macOS,
-  each grow costs more after many earlier ones. Linux and Windows weren't
+- **First allocations.** With dlmalloc, filling a fresh instance with 512 MiB of
+  arrays that are kept took 220 ms in arrays of 1 KiB and 65 ms in arrays of 64
+  KiB, where growing the memory by each request took 2.66 s and 514 ms: in V8 on
+  macOS, each grow costs more after many earlier ones. Linux and Windows weren't
   measured. Arrays of 1 MiB grew it in steps large enough already, and took
-  51–56 ms either way. Against `new Float64Array`, arrays of 1 KiB now take 0.8×
-  as long in fills of 128 and 512 MiB, and the same within noise in a fill of 16
-  MiB. Larger ones take 2.4–8× as long, as their zeroing writes every page,
+  51–56 ms either way. Against `new Float64Array`, arrays of 1 KiB took 0.8× as
+  long in fills of 128 and 512 MiB, and the same within noise in a fill of 16
+  MiB. Larger ones took 2.4–8× as long, as their zeroing writes every page,
   where a Float64Array's pages stay untouched until written. The memory held up
   to 55% more than the arrays after a fill of 16 or 128 MiB, and 13% after 512
   MiB; on macOS, pages that weren't written take no physical memory. The tables

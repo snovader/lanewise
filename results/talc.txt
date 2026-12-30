@@ -1,0 +1,324 @@
+Talc in lanewise, 2026-12-30
+Apple M2 Pro, macOS 27.0.1 arm64, 32 GiB
+Node 26.15.0 (V8 14.6.202.34-node.58) and 24.24.0 (V8 13.6.233.17-node.66)
+Rust nightly-2026-12-07 (d25cb0721), LLVM 23.1.7, wasm32-unknown-unknown
+Yarn 4.18.1, @snovader/benk 0.2.0
+
+Release size in bytes
+
+Base is lanewise 4b91f0a with dlmalloc 0.2.14. All variants use the same
+Rust profile, JS and initial memory of 17 pages of 64 KiB. Only the Rust
+allocator and its dependencies differ. T256 is the configuration in this
+change. The talc builds all use 5.2.0 with in-place reallocation.
+
+                        Wasm     Saved     gzip   Brotli   Yarn .tgz
+Base                  93,065         -   19,003   13,611      49,191
+Stock                 86,702     6,363   16,713   11,746      46,882
+W64                   86,779     6,286   16,794   11,811      46,962
+T128                  87,291     5,774   17,034   12,021      47,207
+T256                  87,409     5,656   17,044   11,962      47,224
+T256 reduction                   6.08%   10.31%   12.12%       4.00%
+
+I ran yarn build and yarn pack in separate copies with the same README.
+Each packed Wasm matched its timed build and the other 12 files matched
+Base byte for byte. gzip -9nc and Node's Brotli at quality 11 compress
+the module alone. The package includes JS, types and documentation.
+With the updated README the package was 47,459 bytes, down 3.52%
+from Base. Only the Wasm and README changed in the archive.
+
+SHA-256 of dist/lanewise.wasm
+Base  b3c16f547fcb0e9a939be5f6cd96475f10ec0794d5b38cc55284604b89151273
+W64   ed98ae1e0ad2a0f4dfa671af807467a6b16c21381e669f158f3509912fbfb58d
+T128  2714799263f37a3f7c6b2fee0f712ef7601678b0ae8a9fd0831710a4932dafac
+T256  804c8e4c1b3625f98a7003295c658e7c8843cf05b8baa5b814cd4f76f6eeaaa1
+
+In T256 the code section payload fell by 5,192 bytes and the data payload
+by 461. I linked a second copy with names and checked every non-custom
+section against the stripped build. There were no dlmalloc functions in
+T256. In llvm-objdump the 16 direct kernels and six VM loops differed
+only at 34 static load offsets and six call indices.
+
+How the other size changes affected the saving
+
+I repeated each revision's release build with the same two talc variants.
+This includes the effect of the names section where it was still present.
+
+Commit   Change                         Base   W64 saved     T256 saved
+b2a1702  Before stripping            142,282  7,962  5.60%  7,334  5.15%
+07b3d5e  Strip and immediate abort   126,233  6,780  5.37%  6,133  4.86%
+8006748  Before smaller map tails    127,593  6,776  5.31%  6,129  4.80%
+a27676e  After smaller map tails      98,390  6,776  6.89%  6,129  6.23%
+5eced71  Compress relocations         97,054  6,286  6.48%  5,656  5.83%
+7480424  Track vector ends            96,550  6,286  6.51%  5,656  5.86%
+4b91f0a  VM scratch setup             93,065  6,286  6.75%  5,656  6.08%
+
+The smaller map tails increased the fraction saved. Compressing relocations
+saved 473 more bytes in Base than in T256, narrowing the difference.
+The last two changes reduced both modules by the same number of bytes.
+
+Growth and size classes
+
+Stock uses talc's new_wasm_dynamic_allocator(). Its page requests are
+sized for the current allocation. Filling 64 MiB with arrays of 64 KiB
+showed 513 distinct memory sizes, including the initial size seen by
+test/memory.test.ts. Base, W64, T128 and T256 each showed 11. Stock
+ended at 1,042 pages and the other builds at 1,396.
+
+W64, T128 and T256 use TalcSyncCell::new_wasm. Their Source calls the
+existing memory::grow. The normal step is half the current size, capped
+at 64 MiB, or the request if larger. Near a limit it retries down to
+the request. Contiguous pages extend the previous heap. A gap grown
+by the host starts a separate heap on the next allocation.
+
+Talc keeps free chunks in bins by size. It looks for a guaranteed fit
+before trying the bin that might fit. With too few bins the allocator
+can pass over the exact space just freed and split a larger space.
+That can force another grow when a large request follows.
+
+W64 uses WasmBinning with two size classes per doubling above its
+linear range. T128 and T256 use eight with talc's
+linear_extent_then_linearly_divided_exponential_binning.
+T128 uses <8, 1> with [u64; 2] and T256 uses <8, 4> with [u64; 4].
+Both subtract one 16-byte chunk with saturation before classifying a
+size. That places a power-of-two payload of at least 16 bytes at the
+start of a class even after adding the trailing word and rounding up,
+until the last bin. T128 groups requests of 4 MiB and above in its last
+bin. T256 keeps the subdivisions through the wasm32 address space.
+
+The two-array replacement test in test/memory.test.ts frees a smaller
+array, then a larger one, with a live array between them. It allocates
+both sizes again in the same order. W64 grew memory from 25 pages to
+37 for 128 and 256 KiB. T128 took 171 pages to 256 for 4.5 and 5 MiB.
+Base and T256 reused the space in both cases.
+
+With 256 live f64 arrays of 1–8,192 elements I replaced a random array
+8,192 times, new before free. I checked alignment, zeroes, live values
+and reuse through the public API. The generator was xorshift32 with
+shifts 13, 17 and 5. Seeds were 0xace000 + 1 through 31. The lengths
+and random slots each took one draw, scaled by the number of choices
+and rounded down. With a limit I set V8's --wasm-max-mem-pages=184.
+
+                         Pages, uncapped    Failures under the limit
+Base                                 184                      0 / 31
+W64                                  276                     31 / 31
+T128                                 184                      0 / 31
+T256                                 184                      0 / 31
+
+I also measured the final size of linear memory on 1,584 allocation
+traces. Each starts in a fresh instance, fills N slots and replaces
+16N arrays in random or FIFO order, allocating before freeing. I used
+alloc_uninit with 16-byte alignment to avoid touching every page.
+The figures measure Wasm address space. Resident memory can differ.
+
+Pages vs Base     Fewer      Same     More    Worst increase
+W64                  15     1,358      211          64.4 MiB
+T128                 44     1,443       97         128.0 MiB
+T256                 60     1,484       40          64.4 MiB
+
+Of the 240 large-array traces, T128 used more memory than Base in 75,
+T256 in 22. For the 100 traces where T256 differed from Base, I replayed
+both under the smaller of the two uncapped sizes. Only Base ran out
+of memory in 60, only T256 in 31. Both completed the other nine. These
+are counts in the test grid. Application results depend on the sizes
+and lifetimes of the arrays.
+
+The extra 128 bins cost 118 bytes of Wasm over T128, 10 bytes with
+gzip and 512 bytes of memory for the list heads. With Brotli the
+module shrank by 59 bytes. The reduction in growth with large arrays
+is why lanewise uses T256.
+
+To reproduce the grid, r(n) draws an integer in [0, n) as above.
+Each replacement draws a slot before the size for random order.
+The initial allocations and FIFO replacements use i modulo N.
+Each profile and order uses the following array lengths in f64 elements.
+
+  1 + r(256)
+  1 + r(8192)
+  2 ** (3 + r(14))
+  1 + r(2 ** (4 + r(13)))
+  65536 + r(2 ** 21 - 65536 + 1)
+
+N is 16, 48, 96, 160, 320, 640 or 1280 for the first four profiles
+and 8, 16, 24, 32 or 48 for the last one. For each combination use
+(0x94d049bb ^ Math.imul(k, 0x9e3779b9)) >>> 0 for seeds with k from
+1 through 12 and 1001 through 1012.
+
+First use
+
+I ran benchmarks/cold-start.ts --child with --conditions=lanewise-dist,
+--no-strip-types and --import @snovader/node-hooks/register. I checked
+the results after timing. Each Node version had 300 blocks of fresh
+processes, one per build, rotating Base, T128 and T256 through all six
+orders equally after six discarded blocks. The file cache was warm.
+
+“Through first result” includes import, Lanewise.load(), creating and
+filling four f64(16) arrays, compiling a * b + c and the first run. It
+excludes process startup. The f32 and narrow f64 calls run later in
+each process. Medians are in µs. Δ is the median paired change, which
+can differ from the change in medians. Brackets give nominal 95% sign
+intervals for Δ, ranks 133 and 168 of 300. Runs can be correlated.
+No correction for multiple comparisons.
+
+Node 26                        Base      T256       Δ %      [interval, %]
+Import                      1,689.6   1,674.0     +0.06    [ -1.09,  +1.77]
+Create and fill four arrays   385.6     297.7    -23.18    [-24.38, -21.84]
+Through first result        3,353.0   3,238.4     -3.48    [ -5.33,  -0.89]
+First run on 16 f32           186.2     192.6     +2.34    [ +1.36,  +3.62]
+First run on 8,192 f64        129.2     126.6     -1.37    [ -2.52,  -0.37]
+
+Node 24
+Import                      2,130.6   2,124.3     -0.99    [ -2.24,  +0.52]
+Create and fill four arrays   390.9     302.7    -22.10    [-23.70, -19.49]
+Through first result        3,753.7   3,636.6     -3.24    [ -4.59,  -1.94]
+First run on 16 f32           178.0     182.0     +2.30    [ +1.56,  +2.87]
+First run on 8,192 f64        124.9     122.4     -1.67    [ -2.52,  -0.14]
+
+T128's paired change through the first result was -3.14% on Node 26
+and -3.99% on Node 24. The short first allocation was faster with both
+configurations. These timings give little reason to choose between them.
+
+Steady calls and array replacement
+
+I used benchmarks/compare-builds.ts with benk. Each build has its own
+library, groups, inputs and call sites. I ran four processes per pair,
+each with 40 warm rounds of 5 ms. Rounds rotate variants, including an
+A/A copy. The builds take turns loading first. I checked outputs before
+timing and used --no-heap. Growing the memory switches off V8's
+ArrayBufferDetaching protector on these Node versions.
+
+Each ratio is the median across the four processes of the paired times,
+T256/Base. The times are medians of the process medians. A ratio above
+one means T256 took longer. For batches I held 256 or 32 f64 arrays live.
+I allocated each new array before freeing the randomly selected one it
+replaced. The batch includes initial allocations and final frees, eight
+allocations per live slot. Four deterministic inputs alternate. I
+checked zeros and wrote and rechecked a different value in each array.
+I used the same generator as for the memory limit test with seeds
+0xace001 through 0xace004.
+
+Median µs per batch, 30 measured rounds of 5 ms
+
+                                     Node 26                Node 24
+Live   f64 lengths              Base   T256   Ratio    Base   T256   Ratio
+256    All 16                  207.8  165.2   0.795   187.8  144.9   0.771
+256    1–256                   364.6  280.6   0.766   345.2  260.5   0.749
+ 32    1–8,192                 143.2  135.7   0.949   144.1  140.7   0.975
+ 32    Powers of two, 8–65,536 207.4  204.3   0.984   203.8  201.5   0.990
+
+The two short batches were faster beyond the A/A noise on both Node
+versions. Of the rest, only 1–8,192 on Node 26 cleared that check.
+
+For the array, compile and copy-in/run/copy-out groups from
+benchmarks/overhead.ts I timed 36 rounds of 5 ms. The two columns for
+each Node version use different controls. The first uses Base for the
+A/A copy, the second T256 with the ratios inverted to give T256/Base.
+
+                                             Node 26        Node 24
+Create and free f64(16)                   1.084  1.084   1.087  1.096
+Copy 16 elements with from() and free     1.185  0.907   1.030  1.031
+Create and free f64(65536)                0.970  0.974   0.967  0.969
+Compile a * b + c and free                1.003  0.990   1.043  1.014
+Copy in, a * b + c, copy out, 16          1.021  1.022   1.027  1.017
+Same, 4,096                               1.039  1.022   1.032  1.003
+
+Creating and freeing f64(16) took 47.1 vs 51.1 ns on Node 26 and
+47.8 vs 51.8 ns on Node 24 with Base as the control. The change for
+from() on Node 26 reversed with the roles. The end-to-end comparisons
+and compilation did not clear benk's A/A check.
+
+Retained arrays on a fresh instance
+
+I adapted benchmarks/allocation.ts to interleave builds in benk,
+36 measured rounds after 6 warm rounds. Each variant keeps all its
+zero-filled arrays. Loading and freeing are outside the timer. Growth
+counts are allocations that changed the memory's size. Multiple grows
+inside one allocation would count as one.
+
+Median ms per fill             Base      T256    T256/Base   Base A/A   Grows
+Node 26
+ 16 MiB /  1 KiB               2.01      2.15      1.069×     1.006×       8
+128 MiB /  1 KiB              21.25     19.98      1.002×     0.994×      13
+512 MiB / 64 KiB              83.38     89.88      1.031×     1.031×      18
+512 MiB /  1 MiB              67.91     69.07      0.994×     0.993×      18
+Node 24
+ 16 MiB /  1 KiB               2.11      2.18      1.080×     1.017×       8
+128 MiB /  1 KiB              24.70     25.13      1.028×     1.000×      13
+512 MiB / 64 KiB              50.81     48.16      0.951×     1.001×      18
+512 MiB /  1 MiB              42.14     42.07      0.995×     0.997×      18
+
+Base and T256 had the same growth counts and final memory sizes in
+each case. Times varied, particularly for large fills on Node 26.
+Ratios are paired medians. The A/A column repeats Base as a control.
+For the 16 MiB fill the 95% interval was 1.04–1.11 on Node 26 and
+0.94–1.16 on Node 24.
+
+Scratch growth
+
+On fresh instances I compiled x * 1.25 + 2.5 and filled all input arrays
+with 2 before timing. Each run was in place. I checked for 5. Lengths
+doubled from 16 to 65,536. In 84 rounds the first pass with automatic
+blocks took 52.5 vs 55.3 µs on Node 26 and 53.7 vs 58.8 on Node 24.
+Swapping the A/A roles changed the paired T256/Base ratios from 1.058
+to 1.009 on Node 26 and from 1.103 to 0.997 on Node 24. With block
+65,536 the ratios were 1.013 and 1.011 on Node 26, 1.031 and 1.009
+on Node 24. The final memory sizes with automatic and explicit blocks
+were 37 and 55 pages respectively for both builds.
+
+Steady computation on existing arrays
+
+I ran benchmarks/build-groups.ts for 30 measured rounds with four
+processes per Node version. The 22 comparisons cover 16 and 65,536
+elements for compiled programs, kernels and JS controls, with both
+wide and narrow vectors across those lengths.
+
+    yarn bench:builds --base ../base/benchmarks/build-groups.ts \
+        --head ../full/benchmarks/build-groups.ts --processes 4 \
+        --rounds 30 --no-heap --filter ', (16|65536) elements /'
+
+The ranges below are across groups. I took the median of the four
+process ratios in each, using benk's choice of fastest or median rounds.
+
+                          Node 26                    Node 24
+Groups               Min   Median    Max        Min   Median    Max
+10 VM              0.986   1.005   1.018      0.992   1.000   1.023
+ 6 direct          0.978   1.001   1.025      0.995   1.002   1.022
+ 6 JS controls     1.000   1.001   1.007      0.988   0.997   1.001
+
+No steady difference cleared benk's A/A check on either Node version.
+
+Limits and correctness
+
+At a 25-page cap the largest first f64 request in bytes was 524,200 for
+Base and 523,240 for T256. The first heap uses 1,040 bytes for the
+lists and their tag. Leaving those out of the grow request could take
+a first allocation of 512 KiB minus 128 bytes from 17 pages to 25 and
+then to 37. Accounting for them made one grow to 26 sufficient.
+
+Under the same 25-page cap, I allocated arrays of one size until the
+API threw RangeError. I checked contents, freed all arrays, then
+allocated a seven-page array. The table gives live f64 array counts.
+
+Elements per array            1        16      128    1,024
+Base                     10,921     3,448      500       63
+T256                     32,703     3,633      503       63
+
+I kept three 1 GiB allocations and asked for 1,072,365,568 more bytes
+with alloc_uninit. All builds reached 65,536 pages and succeeded. I
+checked boundary bytes, disjoint ranges, reuse after free and a gap
+grown separately by the host. The exclusive end of 4 GiB wraps to
+null on wasm32. The source saturates that address and talc rounds it
+down to a chunk boundary.
+
+I checked 24,000 raw allocations each on Base and T256, varying sizes
+around chunk boundaries, random sizes, alignments up to 128 KiB,
+zeroing and live contents. Invalid layouts returned zero.
+
+All 36 native core tests and all 87 JS tests passed. I ran yarn test
+and yarn test:dist with both Node versions. The three new tests in
+test/memory.test.ts cover the first heap's overhead, the two array
+replacements and combining space across consecutive grows.
+
+The time measurements apply to this Mac and these versions of V8.
+The size comparison depends on the Rust toolchain, link options and
+compressor. I did not measure browsers, other processors or resident
+memory.

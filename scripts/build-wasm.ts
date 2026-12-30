@@ -11,17 +11,24 @@ import { join } from 'node:path';
 const root = join(import.meta.dirname, '..');
 const target = 'wasm32-unknown-unknown';
 
+// `cargo rustc` passes the flag only to the final link. LLD can remove
+// relocation padding here because the release profile strips the debug
+// information whose code offsets would change.
 const cargo = spawnSync(
     'cargo',
     [
-        'build',
+        'rustc',
         '--release',
         '-p',
         'lanewise-wasm',
+        '--lib',
         '--target',
         target,
         '-Z',
-        'build-std=std,panic_abort'
+        'build-std=std,panic_abort',
+        '--',
+        '-C',
+        'link-arg=--compress-relocations'
     ],
     { cwd: root, stdio: 'inherit' }
 );

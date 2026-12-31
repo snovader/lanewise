@@ -50,11 +50,9 @@ unsafe impl Source for Pages {
     fn acquire<B: Binning>(talc: &mut Talc<Self, B>, layout: Layout) -> Result<(), ()> {
         let current = memory_size::<0>();
         let needed = pages_for::<B>(layout, talc.is_metadata_established());
-        let (first, pages) = grow(current, needed, |pages| {
-            let previous = memory_grow::<0>(pages);
-            (previous != usize::MAX).then_some(previous)
-        })
-        .ok_or(())?;
+        let (first, pages) = grow(current, needed, grow_pages)
+            .or_else(|| grow_for_extension(talc, current, layout, needed))
+            .ok_or(())?;
 
         let base = first * PAGE_BYTES;
         let bytes = pages * PAGE_BYTES;
@@ -75,17 +73,54 @@ unsafe impl Source for Pages {
     }
 }
 
-/// Talc 5.2 rounds each allocation with its trailing word up to a chunk.
+fn grow_pages(pages: usize) -> Option<usize> {
+    let previous = memory_grow::<0>(pages);
+    (previous != usize::MAX).then_some(previous)
+}
+
+/// The normal growth policy ran out of room for a whole new heap. A
+/// contiguous extension also has the space above the last live chunk.
+/// Count it only on failure to preserve the normal growth sequence.
+fn grow_for_extension<B: Binning>(
+    talc: &Talc<Pages, B>,
+    current: usize,
+    layout: Layout,
+    needed: usize,
+) -> Option<(usize, usize)> {
+    let end = talc.source.end?;
+    let base = current.checked_mul(PAGE_BYTES)?;
+    if end.as_ptr().addr() != base {
+        // The host grew memory. Its pages separate the two regions.
+        return None;
+    }
+
+    // SAFETY: end came from the last successful claim or extension.
+    // Failed grows did not change it, and only this source resizes heaps.
+    let top = unsafe { talc.reserved(end) }.up_to.as_ptr().addr();
+    // The address is known here. Charge only the padding this layout needs.
+    let start = top.checked_next_multiple_of(layout.align())?;
+    let required_end = start.checked_add(chunk_bytes(layout))?;
+    let pages = required_end.checked_sub(base)?.div_ceil(PAGE_BYTES);
+    if pages == 0 || pages >= needed {
+        return None;
+    }
+    grow_pages(pages).map(|first| (first, pages))
+}
+
 /// Account for the first heap's free lists. Otherwise a request just
 /// below a page boundary can exhaust the new pages and grow twice.
 /// Subsequent heaps need only their header and any over-alignment.
 fn pages_for<B: Binning>(layout: Layout, has_metadata: bool) -> usize {
-    let chunk = (layout.size() + size_of::<usize>()).next_multiple_of(CHUNK_UNIT);
-    let padding = if layout.align() > CHUNK_UNIT { layout.align() } else { 0 };
     let header = if has_metadata {
         CHUNK_UNIT
     } else {
         talc::min_first_heap_layout::<B>().size()
     };
-    (chunk + header + padding).div_ceil(PAGE_BYTES)
+    let padding = if layout.align() > CHUNK_UNIT { layout.align() } else { 0 };
+    (chunk_bytes(layout) + header + padding).div_ceil(PAGE_BYTES)
+}
+
+/// Talc 5.2 rounds each allocation with its trailing word up to a chunk.
+fn chunk_bytes(layout: Layout) -> usize {
+    (layout.size() + size_of::<usize>()).next_multiple_of(CHUNK_UNIT)
 }

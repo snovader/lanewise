@@ -1,0 +1,122 @@
+Extending the last talc heap near a Wasm memory limit, 2026-12-31
+Apple M2 Pro, macOS 27.0.1 arm64, 32 GiB
+Node 26.15.0 (V8 14.6.202.34-node.58) and 24.24.0 (V8 13.6.233.17-node.66)
+Rust nightly-2026-12-07, wasm32-unknown-unknown, talc 5.2.0
+
+Base is 8cbc9fe. Retry follows the same growth policy. Only if even the
+request for a whole heap fails does it try to extend the contiguous heap
+by the pages the allocation lacks. A page is 65,536 bytes.
+
+Release module, bytes          Raw    gzip -9    Brotli 11
+Base                        87,409     17,044       11,962
+Retry                       87,563     17,153       12,114
+
+Live f64 arrays
+
+In a fresh instance, keep every array alive, check that it is zeroed and
+fill it. Check all the earlier contents after the last allocation. The
+columns give total pages after each call. Both Node versions agreed.
+A dash means that the public call threw a RangeError.
+
+Limit   Payloads in pages    Base           Retry
+   26   1, 7                 25, -          25, 26
+   64   30, 10, 5            48, 60, -      48, 60, 63
+   64   32, 12, 2            50, 63, -      50, 63, 64
+  184   1, 7                 25, 37         25, 37
+  184   30, 10, 5            48, 72, 72     48, 72, 72
+
+Mixed lifetimes
+
+The first 1,584 traces are the allocation grid in results/talc.txt. The
+other 1,680 use the same generator, seeds, orders and slot counts as its
+first four profiles. The five extra length distributions in f64 elements
+are given below. Each call to r(n) takes one draw.
+
+  16
+  2 ** (3 + r(14)) + r(5) - 2
+  8192 + r(17) - 8
+  r(20) ? 1 + r(64) : 1 + r(2 ** 18)
+  [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 256, 512, 1024, 4096,
+   8192][r(17)]
+
+Each run starts in its own instance. Allocate the replacement with
+alloc_uninit and alignment 16 before freeing the previous array. Count
+both in the peak live payload. For each percentage p, set the page limit
+to 17 + Math.ceil(peakBytes * (1 + p / 100) / 65536).
+
+Headroom    Traces    Base failed    Retry failed    Recovered    Lost
+     10%     3,264          1,287           1,174          113       0
+     25%     3,264            352             266           86       0
+     50%     3,264             17               6           11       0
+Uncapped     3,264              0               0            0       0
+
+Each successful base trace ended at the same size with retry. Both builds
+also completed the 31 traces at 184 pages in results/talc.txt. I first
+used V8's --wasm-max-mem-pages on Node 26. I then set the Wasm memory's
+declared maximum directly and replayed all 9,823 capped cases per build
+on each Node version. All agreed on the final page count or the index
+of the first failed allocation. A trace can be recovered at several
+limits. Application failure rates depend on the workload.
+
+Checks at the Wasm boundary
+
+After allocating 30 and 10 pages with a limit of 64, let the host grow
+memory by one page and fill it. The five-page request then failed without
+growing past 61. At a limit of 67 it succeeded in a new heap, ending at
+67. The host page and both previous arrays retained their values.
+
+At a limit of 26 pages, call alloc_uninit(1, 16). The free space starts
+at byte 1,115,168. Round that address up to the requested alignment and
+ask for the bytes from there up to 26 pages less 16 bytes. This leaves
+room for the trailing word and chunk rounding. The retry succeeded with
+alignments 16, 32, 64, 128, 4096, 65536, 131072, 262144 and 524288. Using
+the full alignment as a padding allowance on retry failed all but the
+first. Both Node versions passed the host and alignment checks.
+
+Ordinary calls without a memory limit
+
+One benk 0.2.0 run per Node version, 50 warm-up rounds and at least 42
+measured rounds of 5 ms, rotating the two builds and a duplicate base
+in one process. Each build had its own copy of the JS. Cases with inputs
+rotated four sets. The times are medians in ns. Ratios are benk's paired times
+relative to base. A/A compares the duplicate with base.
+
+                                   Node 26                       Node 24
+Workload                 Base ns   Retry   A/A         Base ns   Retry   A/A
+array 16                    54.0   1.008 1.001           73.1   0.914 0.995
+array 1024                 157.1   0.957 0.991          170.5   0.907 0.980
+from 16                    120.4   0.984 1.006          129.4   0.999 1.001
+compile                  2,514.2   1.028 0.997        2,511.9   0.972 1.015
+compile batch 16         3,216.5   1.043 1.030        3,294.1   1.035 1.016
+run 16                     373.6   1.009 1.013          312.9   1.004 1.001
+run 4096                 3,585.8   0.999 0.985        3,837.7   1.016 0.991
+reuse 16                    30.7   0.995 1.002           33.1   1.008 1.005
+reuse 4096               1,300.2   1.002 1.001        1,322.5   1.005 1.001
+fixed 256              132,048.1   1.016 1.004      161,962.1   0.990 1.009
+tiny 256               232,744.3   1.009 1.003      250,839.3   1.023 0.995
+tiny 256 fifo          196,427.9   1.001 1.014      207,976.6   0.997 1.003
+tiny 256 mixed types   264,304.8   1.017 1.003      302,129.9   1.000 1.001
+medium 64              264,620.9   1.003 0.998      271,300.5   0.998 0.999
+powers 32              351,580.1   1.002 0.999      197,054.5   0.993 1.003
+mixed 128              637,314.8   0.999 1.003      641,847.2   1.014 0.993
+tiny 1280             1,325,458.3   1.012 1.005     1,402,698.0   0.971 0.994
+
+Array creates a zeroed f64 array of the given length and frees it. From
+copies a Float64Array and frees the copy. Compile builds and frees a program
+for x * y + z. Compile batch builds one for x * 1.25 + 2.5, copies the
+input, runs in place, copies the output to JS and frees the resources.
+Run reuses the program. Reuse keeps both arrays as well.
+
+From fixed onwards, each batch makes 8N allocations with N live slots,
+then frees the survivors. The number is N. The slots are random unless
+marked FIFO. The profiles are 16 elements, 1 + r(256), 1 + r(8192),
+2 ** (3 + r(14)) and the fourth extra distribution above for fixed,
+tiny, medium, powers and mixed. Seeds are 0xace001 through 0xace004.
+All use f64 except mixed types, which alternates f64, i32 and f32
+for the same numbers of bytes. Each batch checks total length and
+release of the survivors before timing.
+
+These workloads do not exercise the retry. Their purpose is to detect
+changes to the ordinary path. The eight batch ratios were 0.97 to
+1.03 across the two runtimes. Results depend on V8 and code layout. The
+short array pair was faster on Node 24 and about even on Node 26.

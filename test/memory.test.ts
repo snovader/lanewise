@@ -249,6 +249,25 @@ describe('linear memory', () => {
         }
     });
 
+    it('extends the free space after the last array when a whole new allocation would exceed the limit', async () => {
+        setFlagsFromString('--wasm-max-mem-pages=64');
+        try {
+            const simd = await Lanewise.load();
+            using first = simd.f64(30 * PAGE_ELEMENTS).fill(1);
+            using second = simd.f64(10 * PAGE_ELEMENTS).fill(2);
+
+            // Of 60 pages, just under three are free at the end. Four more
+            // are allowed. A new heap would take six, an extension three.
+            using third = simd.f64(5 * PAGE_ELEMENTS);
+            expect(third.view().every(x => x === 0)).toBe(true);
+            expect(second.view().every(x => x === 2)).toBe(true);
+            expect(first.view().every(x => x === 1)).toBe(true);
+            expect(memoryPages(simd)).toBeLessThanOrEqual(64);
+        } finally {
+            setFlagsFromString('--wasm-max-mem-pages=4294967295');
+        }
+    });
+
     it('allocates what fits near its limit, where a step would not, and throws a RangeError beyond it', async () => {
         const limit = 64;
         setFlagsFromString(`--wasm-max-mem-pages=${limit}`);
